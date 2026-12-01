@@ -12,19 +12,23 @@ import storageRouter from "./storage";
 import settingsRouter from "./settings";
 import deviceTypesRouter from "./device-types";
 import { requireAuth } from "../middlewares/requireAuth";
+import { requireAdmin } from "../middlewares/requireAdmin";
+import { requireStaff } from "../middlewares/requireStaff";
 import healthReportsRouter from "./health-reports";
 import slaReportsRouter from "./sla-reports";
 import knowledgeBaseRouter from "./knowledge-base";
 import reportBuilderRouter from "./report-builder";
 import stockRouter from "./stock";
+import auditEventsRouter from "./audit-events";
 
 const router: IRouter = Router();
 
 router.use(healthRouter);
 router.use(authRouter);
-router.use(requireAuth, usersRouter);
-router.use(storageRouter);
-router.use(requireAuth);
+router.use(requireAuth, requireAdmin, usersRouter);
+router.use(requireAuth, requireStaff, storageRouter);
+router.use(requireAuth, requireStaff);
+router.use("/audit-events", auditEventsRouter);
 router.use("/tickets", ticketsRouter);
 router.use("/health-reports", healthReportsRouter);
 router.use("/reports", slaReportsRouter);

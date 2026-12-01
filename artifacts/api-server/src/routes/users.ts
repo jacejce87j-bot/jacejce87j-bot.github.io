@@ -36,8 +36,8 @@ router.post('/users', async (req, res) => {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return res.status(400).json({ error: 'Invalid email address' });
     }
-    if (password.length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters' });
+    if (password.length < 12) {
+      return res.status(400).json({ error: 'Password must be at least 12 characters' });
     }
     if (!['end_user', 'agent', 'admin'].includes(role)) {
       return res.status(400).json({ error: 'Invalid role' });
@@ -100,8 +100,8 @@ router.patch('/users/:id/password', async (req, res) => {
     if (!id) {
       return res.status(400).json({ error: 'Invalid user id' });
     }
-    if (password.length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters' });
+    if (password.length < 12) {
+      return res.status(400).json({ error: 'Password must be at least 12 characters' });
     }
 
     const passwordHash = await bcrypt.hash(password, 10);

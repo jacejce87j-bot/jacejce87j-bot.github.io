@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { db } from "@workspace/db";
 import { ticketsTable, agentsTable, commentsTable, activityEventsTable } from "@workspace/db";
 import { sql, and, eq, asc } from "drizzle-orm";
 import { getBusinessMinutesBetween, getDefaultBusinessHoursSchedule } from "./business-hours";
 import { broadcast } from "./ws-manager";
 import { logger } from "./logger";
+import { writeAuditEvent } from "./audit";
 
 const WARNING_MINUTES = 30;
 const ASSIGNMENT_BREACH_MINUTES = 60;
@@ -75,16 +77,64 @@ export async function runAssignmentBreachEscalation(): Promise<{ checked: number
 
     if (!leastLoadedAgent) {
       skipped += 1;
+      const requestId = randomUUID();
+      const auditBase = {
+        requestId,
+        actorType: "system",
+        actorUserId: null,
+        actorEmail: null,
+        actorRole: "system",
+        action: "sla_assignment_breach",
+        resourceType: "tickets",
+        resourceId: String(ticket.id),
+        subjectEmail: null,
+        route: "system://sla-checker",
+        httpMethod: "SYSTEM",
+        changedFields: ["activity"],
+      };
+      await writeAuditEvent({
+        ...auditBase,
+        eventType: "request_started",
+        statusCode: null,
+        succeeded: null,
+      });
       await db.insert(activityEventsTable).values({
         type: "sla_assignment_breach",
         description: `Assignment breach ${ASSIGNMENT_BREACH_MINUTES}m: ticket "${ticket.subject}" could not be reassigned because no online agents were available`,
         ticketId: ticket.id,
         agentId: null,
-      }).catch(() => undefined);
+      });
+      await writeAuditEvent({
+        ...auditBase,
+        eventType: "request_completed",
+        statusCode: 200,
+        succeeded: true,
+      });
       continue;
     }
 
     const nextTags = Array.from(new Set([...(ticket.tags ?? []), "escalated"]));
+    const requestId = randomUUID();
+    const auditBase = {
+      requestId,
+      actorType: "system",
+      actorUserId: null,
+      actorEmail: null,
+      actorRole: "system",
+      action: "sla_auto_escalation",
+      resourceType: "tickets",
+      resourceId: String(ticket.id),
+      subjectEmail: null,
+      route: "system://sla-checker",
+      httpMethod: "SYSTEM",
+      changedFields: ["assigneeId", "tags"],
+    };
+    await writeAuditEvent({
+      ...auditBase,
+      eventType: "request_started",
+      statusCode: null,
+      succeeded: null,
+    });
     const [updatedTicket] = await db
       .update(ticketsTable)
       .set({ assigneeId: leastLoadedAgent.id, tags: nextTags, updatedAt: new Date() })
@@ -93,6 +143,12 @@ export async function runAssignmentBreachEscalation(): Promise<{ checked: number
 
     if (!updatedTicket) {
       skipped += 1;
+      await writeAuditEvent({
+        ...auditBase,
+        eventType: "request_completed",
+        statusCode: 409,
+        succeeded: false,
+      });
       continue;
     }
 
@@ -109,6 +165,12 @@ export async function runAssignmentBreachEscalation(): Promise<{ checked: number
       description: `Assignment breach ${ASSIGNMENT_BREACH_MINUTES}m: auto-escalated to "${leastLoadedAgent.name}" (${leastLoadedAgent.openTicketCount ?? 0} open tickets)`,
       ticketId: ticket.id,
       agentId: leastLoadedAgent.id,
+    });
+    await writeAuditEvent({
+      ...auditBase,
+      eventType: "request_completed",
+      statusCode: 200,
+      succeeded: true,
     });
 
     escalated += 1;

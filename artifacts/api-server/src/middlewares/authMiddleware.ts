@@ -1,9 +1,11 @@
 import type { AuthUser } from "@workspace/api-zod";
 import { agentsTable, db, usersTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { type NextFunction, type Request, type Response } from "express";
 import jwt from "jsonwebtoken";
 import { JWT_SECRET } from "../lib/jwt-secret";
+import { writeAuditEvent } from "../lib/audit";
+import { logger } from "../lib/logger";
 
 declare global {
   namespace Express {
@@ -21,17 +23,21 @@ declare global {
   }
 }
 
-function normalizeRole(value: unknown): string {
-  return String(value ?? "admin").trim().toLowerCase();
-}
-
 interface JWTPayload {
   id: string;
-  email: string;
-  firstName?: string | null;
-  lastName?: string | null;
-  profileImageUrl?: string | null;
-  role?: string;
+}
+
+function getAuthRole(value: unknown): AuthUser["role"] | null {
+  switch (String(value ?? "").trim().toLowerCase()) {
+    case "agent":
+      return "agent";
+    case "admin":
+      return "admin";
+    case "supervisor":
+      return "supervisor";
+    default:
+      return null;
+  }
 }
 
 /**
@@ -74,35 +80,16 @@ export async function authMiddleware(
   }
 
   try {
-    const identity = {
-      id: decoded.id,
-      email: decoded.email ? decoded.email.trim().toLowerCase() : null,
-      firstName: decoded.firstName ?? null,
-      lastName: decoded.lastName ?? null,
-      profileImageUrl: decoded.profileImageUrl ?? null,
-    };
-
-    const safeRole = normalizeRole(decoded.role ?? "admin");
-    const [dbUser] = await db
-      .insert(usersTable)
-      .values({ ...identity, role: safeRole })
-      .onConflictDoUpdate({
-        target: usersTable.id,
-        set: {
-          email: identity.email,
-          firstName: identity.firstName,
-          lastName: identity.lastName,
-          profileImageUrl: identity.profileImageUrl,
-          role: safeRole,
-          updatedAt: new Date(),
-        },
-      })
-      .returning();
-
-    const VALID_ROLES = ["agent", "admin", "supervisor"] as const;
-    let normalizedRole = normalizeRole(dbUser.role ?? safeRole);
-    if (!VALID_ROLES.includes(normalizedRole as any)) {
-      normalizedRole = ["agent", "admin", "supervisor"].includes(safeRole) ? safeRole : "admin";
+    const [dbUser] = await db.select().from(usersTable).where(eq(usersTable.id, decoded.id)).limit(1);
+    if (!dbUser) {
+      next();
+      return;
+    }
+    const normalizedRole = getAuthRole(dbUser.role);
+    if (!normalizedRole) {
+      logger.warn({ userId: dbUser.id, role: dbUser.role }, "Rejecting account with an unsupported role");
+      res.status(403).json({ error: "Account role is not permitted." });
+      return;
     }
 
     req.user = {
@@ -111,7 +98,7 @@ export async function authMiddleware(
       firstName: dbUser.firstName,
       lastName: dbUser.lastName,
       profileImageUrl: dbUser.profileImageUrl,
-      role: normalizedRole as AuthUser["role"],
+      role: normalizedRole,
     };
     req.mustChangePassword = dbUser.mustChangePassword;
 
@@ -120,6 +107,23 @@ export async function authMiddleware(
       !(req.method === "GET" && req.path === "/api/auth/user") &&
       !(req.method === "POST" && req.path === "/api/auth/change-password")
     ) {
+      await writeAuditEvent({
+        requestId: req.id ? String(req.id) : null,
+        actorType: "user",
+        actorUserId: dbUser.id,
+        actorEmail: dbUser.email,
+        actorRole: normalizedRole,
+        eventType: "security_blocked",
+        action: "password_change_required",
+        resourceType: "users",
+        resourceId: dbUser.id,
+        subjectEmail: dbUser.email,
+        route: req.originalUrl.split("?")[0],
+        httpMethod: req.method,
+        statusCode: 403,
+        succeeded: false,
+        changedFields: [],
+      });
       res.status(403).json({
         code: "PASSWORD_CHANGE_REQUIRED",
         error: "You must change your password before continuing.",
@@ -127,13 +131,50 @@ export async function authMiddleware(
       return;
     }
 
-    if (identity.email) {
-      await db
-        .update(agentsTable)
-        .set({ isOnline: true })
-        .where(eq(agentsTable.email, identity.email));
+    if (dbUser.email) {
+      const [agent] = await db
+        .select({ id: agentsTable.id, isOnline: agentsTable.isOnline })
+        .from(agentsTable)
+        .where(eq(agentsTable.email, dbUser.email))
+        .limit(1);
+
+      if (agent && !agent.isOnline) {
+        const requestId = req.id ? String(req.id) : null;
+        const auditBase = {
+          requestId,
+          actorType: "user",
+          actorUserId: dbUser.id,
+          actorEmail: dbUser.email,
+          actorRole: normalizedRole,
+          action: "presence_online",
+          resourceType: "agents",
+          resourceId: String(agent.id),
+          subjectEmail: dbUser.email,
+          route: req.originalUrl.split("?")[0],
+          httpMethod: req.method,
+          changedFields: ["isOnline"],
+        };
+        await writeAuditEvent({
+          ...auditBase,
+          eventType: "request_started",
+          statusCode: null,
+          succeeded: null,
+        });
+        const [updatedAgent] = await db
+          .update(agentsTable)
+          .set({ isOnline: true })
+          .where(and(eq(agentsTable.id, agent.id), eq(agentsTable.isOnline, false)))
+          .returning({ id: agentsTable.id });
+        await writeAuditEvent({
+          ...auditBase,
+          eventType: "request_completed",
+          statusCode: 200,
+          succeeded: Boolean(updatedAgent),
+        });
+      }
     }
-  } catch {
+  } catch (error) {
+    logger.error({ err: error, userId: decoded.id }, "Unable to load or audit authenticated account");
     res.status(500).json({ error: "Unable to load the authenticated account." });
     return;
   }

@@ -59,9 +59,29 @@ const formSchema = z.object({
 }).refine((values) => Number.isSafeInteger(values.organizationId) && Number(values.organizationId) > 0, {
   path: ["organizationId"],
   message: "Organization is required",
+}).refine((values) => Number.isSafeInteger(values.assigneeId) && Number(values.assigneeId) > 0, {
+  path: ["assigneeId"],
+  message: "Assignee is required",
 });
 
 type FormValues = z.infer<typeof formSchema>;
+
+const REQUIRED_TEMPLATE_FIELD_ALIASES = [
+  ['reg', 'registration', 'regno', 'regnumber', 'registrationno', 'registrationnumber', 'vehicleregistration', 'numberplate'],
+  ['vin', 'vinnumber', 'chassis', 'chassisnumber'],
+  ['engine', 'engineno', 'enginenumber'],
+  ['cameraid', 'deviceid'],
+  ['cameracell', 'cameracellno', 'cameracellnumber', 'devicecell', 'devicecellno'],
+  ['trackingid', 'trackingimei', 'trackingdeviceid', 'trackingserialnumber'],
+  ['trackingcell', 'trackingcellno', 'trackingcellnumber', 'trackingcellnum'],
+];
+
+const isRequiredTemplateField = (field: { key?: string; label?: string; name?: string }) => {
+  const names = [field.key, field.label, field.name]
+    .filter((name): name is string => Boolean(name))
+    .map((name) => name.toLowerCase().replace(/[^a-z0-9]/g, ''));
+  return REQUIRED_TEMPLATE_FIELD_ALIASES.some((aliases) => names.some((name) => aliases.includes(name)));
+};
 
 export default function NewTicket() {
   const [, setLocation] = useLocation();
@@ -298,6 +318,19 @@ export default function NewTicket() {
       toast({ title: "Select a site or location", description: "Choose the job location for this organization.", variant: "destructive" });
       return;
     }
+    const missingTemplateFields = (templateFields ?? []).filter((field: any) =>
+      (field.required || isRequiredTemplateField(field))
+      && !(templateFieldValues[field.key] ?? "").trim()
+    );
+    if (missingTemplateFields.length) {
+      toast({
+        title: "Complete required template fields",
+        description: missingTemplateFields.map((field: any) => field.label || field.name || field.key).join(", "),
+        variant: "destructive",
+      });
+      return;
+    }
+
     let finalDescription = data.description || '';
     if (templateFields && templateFields.length) {
       const built = templateFields.map((f: any) => `${f.label}: ${templateFieldValues[f.key] ?? ''}`).join('\n');
@@ -492,7 +525,7 @@ export default function NewTicket() {
                     <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
                       {templateFields.map((f: any) => (
                         <div key={f.key} className="space-y-2">
-                          <label className="text-sm font-medium">{f.label}{f.required ? ' *' : ''}</label>
+                          <label className="text-sm font-medium">{f.label}{f.required || isRequiredTemplateField(f) ? ' *' : ''}</label>
                           {f.key === "channel" ? (
                             <Select value={templateFieldValues[f.key] ?? ""} onValueChange={(value) => setTemplateFieldValues((prev) => ({ ...prev, [f.key]: value }))}>
                               <SelectTrigger><SelectValue placeholder="Select channel" /></SelectTrigger>
@@ -662,7 +695,7 @@ export default function NewTicket() {
                     name="assigneeId"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Assignee</FormLabel>
+                        <FormLabel>Assignee *</FormLabel>
                         <Select 
                           onValueChange={(val) => field.onChange(val === "none" ? null : parseInt(val))} 
                           value={field.value ? field.value.toString() : "none"}
@@ -673,7 +706,7 @@ export default function NewTicket() {
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
-                            <SelectItem value="none">Unassigned</SelectItem>
+                            <SelectItem value="none">Select assignee</SelectItem>
                             {agents?.map(agent => (
                               <SelectItem key={agent.id} value={agent.id.toString()}>
                                 {agent.name}

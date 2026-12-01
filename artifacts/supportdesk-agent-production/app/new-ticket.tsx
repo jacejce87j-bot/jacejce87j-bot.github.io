@@ -71,6 +71,23 @@ const PRIORITIES: TicketInput['priority'][] = ['low', 'normal', 'high', 'urgent'
 const TYPES: TicketInput['type'][] = ['question', 'incident', 'problem', 'task'];
 const CHANNELS: TicketInput['channel'][] = ['web', 'email', 'chat', 'phone', 'api'];
 
+const REQUIRED_TEMPLATE_FIELD_ALIASES = [
+  ['reg', 'registration', 'regno', 'regnumber', 'registrationno', 'registrationnumber', 'vehicleregistration', 'numberplate'],
+  ['vin', 'vinnumber', 'chassis', 'chassisnumber'],
+  ['engine', 'engineno', 'enginenumber'],
+  ['cameraid', 'deviceid'],
+  ['cameracell', 'cameracellno', 'cameracellnumber', 'devicecell', 'devicecellno'],
+  ['trackingid', 'trackingimei', 'trackingdeviceid', 'trackingserialnumber'],
+  ['trackingcell', 'trackingcellno', 'trackingcellnumber', 'trackingcellnum'],
+];
+
+const isRequiredTemplateField = (field: { key?: string; label?: string; name?: string }) => {
+  const names = [field.key, field.label, field.name]
+    .filter((name): name is string => Boolean(name))
+    .map((name) => name.toLowerCase().replace(/[^a-z0-9]/g, ''));
+  return REQUIRED_TEMPLATE_FIELD_ALIASES.some((aliases) => names.some((name) => aliases.includes(name)));
+};
+
 const normalizeTemplateFieldKey = (label: string) => {
   const cleaned = String(label ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const aliases: Record<string, string> = {
@@ -747,7 +764,9 @@ export default function NewTicketScreen() {
                   <Text style={[styles.templateSectionTitle, { color: colors.primary }]}>{group}</Text>
                   {fields.map((f) => (
                     <View key={f.key} style={styles.templateField}>
-                <Text style={[styles.label, { color: colors.foreground, marginTop: 0 }]}>{f.label}{f.required ? ' *' : ''}</Text>
+                <Text style={[styles.label, { color: colors.foreground, marginTop: 0 }]}>
+                  {f.label}{f.required || isRequiredTemplateField(f) ? ' *' : ''}
+                </Text>
                 {/^(channel|trackingType|deviceType)$/.test(f.key) ? (() => {
                   const isChannel = f.key === 'channel';
                   const options = isChannel
@@ -882,7 +901,7 @@ export default function NewTicketScreen() {
               <ChoiceGroup label="Type" values={TYPES} value={type} onChange={setType} colors={colors} />
               <ChoiceGroup label="Ticket channel" values={CHANNELS} value={channel} onChange={setChannel} colors={colors} />
 
-              <Text style={[styles.label, { color: colors.foreground }]}>Assign to agent</Text>
+              <Text style={[styles.label, { color: colors.foreground }]}>Assign to agent *</Text>
               <View style={styles.choices}>
           <Pressable
             onPress={() => setAssigneeId(null)}
@@ -1008,6 +1027,11 @@ export default function NewTicketScreen() {
               setError('Select both a requester and an organization before creating the ticket.');
               return;
             }
+            if (assigneeId === null) {
+              setMoreOptionsExpanded(true);
+              setError('Select an assignee before creating the ticket.');
+              return;
+            }
             if (sitesLoading) {
               setError('Wait for the organization sites to finish loading before creating the ticket.');
               return;
@@ -1027,7 +1051,9 @@ export default function NewTicketScreen() {
             }
             let finalDescription = description.trim();
             if (templateFields && templateFields.length) {
-              const missing = templateFields.filter((f) => f.required && !(templateFieldValues[f.key]?.trim()));
+              const missing = templateFields.filter((f) =>
+                (f.required || isRequiredTemplateField(f)) && !(templateFieldValues[f.key]?.trim())
+              );
               if (missing.length) {
                 setError(`Please fill required fields: ${missing.map((m) => m.label).join(', ')}`);
                 return;

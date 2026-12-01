@@ -1,4 +1,4 @@
-import { getApiUrl } from "@/lib/api";
+import { getApiUrl, getAuthHeaders } from "@/lib/api";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { AppLayout } from "@/components/layout";
@@ -207,14 +207,14 @@ export default function ContactList() {
             <Button disabled={creatingUser || !userForm.email.trim() || !userForm.password.trim()} onClick={async () => {
               try {
                 setCreatingUser(true);
-                const res = await fetch(getApiUrl(`/api/auth/register`), {
+                const res = await fetch(getApiUrl(`/api/users`), {
                   method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
+                  headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
                   body: JSON.stringify({ email: userForm.email.trim(), password: userForm.password, fullName: userForm.fullName.trim() || undefined, role: userForm.role })
                 });
                 if (!res.ok) {
                   const body = await res.json().catch(() => ({}));
-                  throw new Error(body?.message || 'Failed to create user');
+                  throw new Error(body?.error || body?.message || 'Failed to create user');
                 }
                 setUserOpen(false);
                 setUserForm({ email: '', password: '', fullName: '', role: 'end_user' });

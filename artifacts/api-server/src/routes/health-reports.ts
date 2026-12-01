@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import multer from "multer";
 import pdf from "pdf-parse";
@@ -11,6 +12,8 @@ import {
   vehicleHealthReportsTable,
   vehicleHealthUnitsTable,
 } from "@workspace/db";
+import { writeAuditEvent } from "../lib/audit";
+import { logger } from "../lib/logger";
 
 const router = Router();
 const upload = multer({
@@ -18,6 +21,63 @@ const upload = multer({
   limits: { fileSize: 10 * 1024 * 1024 },
   fileFilter: (_req, file, callback) => callback(null, file.mimetype === "application/pdf"),
 });
+
+async function withSystemAudit<T>(
+  action: string,
+  resourceType: string,
+  resourceId: string | null,
+  changedFields: string[],
+  operation: () => Promise<T>,
+): Promise<T> {
+  const requestId = randomUUID();
+  const auditBase = {
+    requestId,
+    actorType: "system",
+    actorUserId: null,
+    actorEmail: null,
+    actorRole: "system",
+    action,
+    resourceType,
+    resourceId,
+    subjectEmail: null,
+    route: "system://vehicle-health-email",
+    httpMethod: "SYSTEM",
+    changedFields,
+  };
+
+  await writeAuditEvent({
+    ...auditBase,
+    eventType: "request_started",
+    statusCode: null,
+    succeeded: null,
+  });
+
+  let result: T;
+  try {
+    result = await operation();
+  } catch (error) {
+    await writeAuditEvent({
+      ...auditBase,
+      eventType: "request_completed",
+      statusCode: 500,
+      succeeded: false,
+    }).catch((auditError: unknown) => {
+      logger.error({ err: auditError, requestId, action }, "Could not write vehicle-health import failure audit event");
+    });
+    throw error;
+  }
+
+  await writeAuditEvent({
+    ...auditBase,
+    eventType: "request_completed",
+    statusCode: 200,
+    succeeded: true,
+  }).catch((error: unknown) => {
+    logger.error({ err: error, requestId, action }, "Could not write vehicle-health import completion audit event");
+  });
+
+  return result;
+}
 
 type ParsedUnit = {
   id: string;
@@ -141,23 +201,31 @@ export async function recordFailedVehicleHealthEmailImport(
   filename: string,
   error: string,
 ) {
-  await db.insert(vehicleHealthEmailImportsTable).values({
-    ...source,
-    filename,
-    status: "failed",
-    error: error.slice(0, 4000),
-  }).onConflictDoUpdate({
-    target: [
-      vehicleHealthEmailImportsTable.mailbox,
-      vehicleHealthEmailImportsTable.uidValidity,
-      vehicleHealthEmailImportsTable.uid,
-      vehicleHealthEmailImportsTable.attachmentHash,
-    ],
-    set: {
-      status: "failed",
-      error: error.slice(0, 4000),
+  await withSystemAudit(
+    "vehicle_health_email_import_failed",
+    "vehicle_health_email_imports",
+    source.uid,
+    ["filename", "status", "error"],
+    async () => {
+      await db.insert(vehicleHealthEmailImportsTable).values({
+        ...source,
+        filename,
+        status: "failed",
+        error: error.slice(0, 4000),
+      }).onConflictDoUpdate({
+        target: [
+          vehicleHealthEmailImportsTable.mailbox,
+          vehicleHealthEmailImportsTable.uidValidity,
+          vehicleHealthEmailImportsTable.uid,
+          vehicleHealthEmailImportsTable.attachmentHash,
+        ],
+        set: {
+          status: "failed",
+          error: error.slice(0, 4000),
+        },
+      });
     },
-  });
+  );
 }
 
 export async function importVehicleHealthPdf(
@@ -173,7 +241,7 @@ export async function importVehicleHealthPdf(
 
   const organizationRows = await db.select().from(organizationsTable);
   const organizationByName = new Map(organizationRows.map((org) => [org.name.trim().toLowerCase(), org.id]));
-  const result = await db.transaction(async (tx) => {
+  const importReport = async () => db.transaction(async (tx) => {
       let emailImportId: number | null = null;
       if (source) {
         const [emailImport] = await tx.insert(vehicleHealthEmailImportsTable).values({
@@ -246,6 +314,15 @@ export async function importVehicleHealthPdf(
       }
       return { duplicate: false, reportId: report.id, inserted, updated, unchanged };
   });
+  const result = source
+    ? await withSystemAudit(
+      "vehicle_health_email_import",
+      "vehicle_health_email_imports",
+      source.uid,
+      ["report", "units"],
+      importReport,
+    )
+    : await importReport();
 
   return {
     ...result,

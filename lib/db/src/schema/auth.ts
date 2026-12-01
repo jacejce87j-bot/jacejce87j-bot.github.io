@@ -23,7 +23,7 @@ export const usersTable = pgTable('users', {
   profileImageUrl: varchar('profile_image_url'),
   passwordHash: varchar('password_hash'),
   mustChangePassword: boolean('must_change_password').notNull().default(true),
-  role: varchar('role').notNull().default('admin'),
+  role: varchar('role').notNull().default('end_user'),
   createdAt: timestamp('created_at', { withTimezone: true })
     .notNull()
     .defaultNow(),

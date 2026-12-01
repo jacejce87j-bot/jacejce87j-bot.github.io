@@ -40,6 +40,7 @@ import {
   CreateTicketCommentParams,
 } from "@workspace/api-zod";
 import { notifyMentionedContacts, resolveMentionedContacts } from "../lib/mentions";
+import { notifyTicketAssignee } from "../lib/ticket-assignment-email";
 import { addBusinessMinutes, getDefaultBusinessHoursSchedule } from "../lib/business-hours";
 import { evaluateTicketSla } from "../lib/ticket-sla";
 import { evaluateTicketRules } from "../lib/ticket-rules";
@@ -590,6 +591,21 @@ router.post("/", async (req, res) => {
     } as any;
     const [ticket] = await db.insert(ticketsTable).values(insertPayload).returning();
 
+    if (ticket.assigneeId) {
+      const [assignee] = await db.select({
+        name: agentsTable.name,
+        email: agentsTable.email,
+      }).from(agentsTable).where(eq(agentsTable.id, ticket.assigneeId));
+      if (assignee) {
+        await notifyTicketAssignee({
+          ticketId: ticket.id,
+          ticketSubject: ticket.subject,
+          assigneeName: assignee.name,
+          assigneeEmail: assignee.email,
+        });
+      }
+    }
+
     const mentionedContacts = await resolveMentionedContacts(String(body.description ?? ""));
     if (mentionedContacts.length) {
       await notifyMentionedContacts({
@@ -760,6 +776,12 @@ router.patch("/:id", async (req, res) => {
     });
   }
   if (assigneeChanged && agent) {
+    await notifyTicketAssignee({
+      ticketId: ticket.id,
+      ticketSubject: ticket.subject,
+      assigneeName: agent.name,
+      assigneeEmail: agent.email,
+    });
     broadcast({
       type: "ticket:assigned",
       ticketId: ticket.id,

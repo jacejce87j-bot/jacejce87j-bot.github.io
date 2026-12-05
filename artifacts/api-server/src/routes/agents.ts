@@ -60,7 +60,7 @@ router.patch("/:id", async (req, res) => {
   res.json({ ...agent, createdAt: agent.createdAt.toISOString() });
 });
 
-router.delete(":id", async (req, res) => {
+router.delete("/:id", async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) {
     return res.status(400).json({ error: "Invalid agent id" });

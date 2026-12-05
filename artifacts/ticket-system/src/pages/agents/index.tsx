@@ -1,4 +1,4 @@
-import { getApiUrl } from "@/lib/api";
+import { getApiUrl, getAuthHeaders } from "@/lib/api";
 import { useState } from "react";
 import { AppLayout } from "@/components/layout";
 import { useListAgents, getListAgentsQueryKey, useCreateAgent } from "@workspace/api-client-react";
@@ -42,7 +42,10 @@ export default function AgentList() {
     if (!ok) return;
 
     try {
-      const response = await fetch(getApiUrl(`/api/agents/${agentId}`), { method: "DELETE" });
+      const response = await fetch(getApiUrl(`/api/agents/${agentId}`), {
+        method: "DELETE",
+        headers: getAuthHeaders(),
+      });
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
         throw new Error(body?.error || "Could not delete agent");
@@ -58,7 +61,7 @@ export default function AgentList() {
     try {
       const response = await fetch(getApiUrl(`/api/agents/${agentId}`), {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
         body: JSON.stringify({ isOnline }),
       });
       if (!response.ok) throw new Error("Could not update agent availability");

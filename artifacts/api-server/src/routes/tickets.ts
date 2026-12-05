@@ -47,6 +47,11 @@ import { evaluateTicketRules } from "../lib/ticket-rules";
 import { z } from "zod";
 
 const router = Router();
+const bulkAssignmentSchema = z.object({
+  ticketIds: z.array(z.number().int().positive()).min(1).max(100)
+    .refine((ticketIds) => new Set(ticketIds).size === ticketIds.length, "Ticket IDs must be unique."),
+  assigneeId: z.number().int().positive(),
+});
 
 type AgentRow = typeof agentsTable.$inferSelect;
 type ContactRow = typeof contactsTable.$inferSelect;
@@ -682,6 +687,86 @@ router.get("/:id", async (req, res) => {
 });
 
 // ─── UPDATE TICKET ────────────────────────────────────────────────────────────
+router.patch("/bulk-assignment", async (req, res) => {
+  const parsed = bulkAssignmentSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: "Select between 1 and 100 unique tickets and a valid assignee.",
+      details: parsed.error.issues,
+    });
+  }
+
+  const [assignee] = await db.select({
+    id: agentsTable.id,
+    name: agentsTable.name,
+    email: agentsTable.email,
+  }).from(agentsTable).where(eq(agentsTable.id, parsed.data.assigneeId));
+  if (!assignee) {
+    return res.status(404).json({ error: "The selected assignee was not found." });
+  }
+
+  try {
+    const updatedTickets = await db.transaction(async (tx) => {
+      const selectedTickets = await tx.select({
+        id: ticketsTable.id,
+        subject: ticketsTable.subject,
+        assigneeId: ticketsTable.assigneeId,
+      }).from(ticketsTable)
+        .where(inArray(ticketsTable.id, parsed.data.ticketIds))
+        .for("update");
+
+      if (selectedTickets.length !== parsed.data.ticketIds.length) {
+        return null;
+      }
+
+      const changedTickets = selectedTickets.filter((ticket) => ticket.assigneeId !== assignee.id);
+      if (changedTickets.length === 0) return [];
+
+      const changedIds = changedTickets.map((ticket) => ticket.id);
+      await tx.update(ticketsTable)
+        .set({ assigneeId: assignee.id, updatedAt: new Date() })
+        .where(inArray(ticketsTable.id, changedIds));
+
+      await tx.insert(activityEventsTable).values(changedTickets.map((ticket) => ({
+        type: "assignment_changed",
+        description: `Ticket assigned to ${assignee.name}`,
+        ticketId: ticket.id,
+        agentId: assignee.id,
+      })));
+
+      return changedTickets.map((ticket) => ({ id: ticket.id, subject: ticket.subject }));
+    });
+
+    if (updatedTickets === null) {
+      return res.status(404).json({ error: "One or more selected tickets were not found." });
+    }
+
+    for (const ticket of updatedTickets) {
+      await notifyTicketAssignee({
+        ticketId: ticket.id,
+        ticketSubject: ticket.subject,
+        assigneeName: assignee.name,
+        assigneeEmail: assignee.email,
+      });
+      broadcast({
+        type: "ticket:assigned",
+        ticketId: ticket.id,
+        subject: ticket.subject,
+        agentId: assignee.id,
+        agentName: assignee.name,
+      });
+    }
+
+    return res.json({
+      updatedCount: updatedTickets.length,
+      ticketIds: updatedTickets.map((ticket) => ticket.id),
+    });
+  } catch (error) {
+    console.error("Bulk ticket assignment failed:", error);
+    return res.status(500).json({ error: "Unable to assign the selected tickets." });
+  }
+});
+
 router.patch("/:id", async (req, res) => {
   const { id } = UpdateTicketParams.parse({ id: Number(req.params.id) });
   const bodyResult = UpdateTicketBody.safeParse(

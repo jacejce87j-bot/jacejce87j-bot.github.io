@@ -1,20 +1,24 @@
 import { useMemo, useState } from "react";
 import { Link } from "wouter";
 import { AppLayout } from "@/components/layout";
-import { useQuery } from "@tanstack/react-query";
-import type { TicketPriority, TicketStatus } from "@workspace/api-client-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useListAgents, type TicketPriority, type TicketStatus } from "@workspace/api-client-react";
+import { getApiUrl, getAuthHeaders } from "@/lib/api";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatRelativeTime, getInitials } from "@/lib/utils";
 import { Search, Plus, Filter, ArrowUpDown } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { useToast } from "@/hooks/use-toast";
 
 type TicketListRow = {
   id: number;
+  assigneeId: number | null;
   subject: string;
   status: TicketStatus;
   priority: TicketPriority;
@@ -51,6 +55,13 @@ function readReportSelection(params: URLSearchParams) {
 }
 
 export default function TicketList() {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const agentsQuery = useListAgents();
+  const agents = agentsQuery.data ?? [];
+  const [selectedTicketIds, setSelectedTicketIds] = useState<Set<number>>(() => new Set());
+  const [selectedAssigneeId, setSelectedAssigneeId] = useState("");
+  const [isBulkAssigning, setIsBulkAssigning] = useState(false);
   const [initialParams] = useState(() => new URLSearchParams(window.location.search));
   const [reportSelection] = useState(() => readReportSelection(initialParams));
   const [page, setPage] = useState(() => Math.max(1, Number(initialParams.get("page")) || 1));
@@ -106,6 +117,61 @@ export default function TicketList() {
       return body as TicketListResponse;
     },
   });
+
+  const visibleTicketIds = data?.data.map((ticket) => ticket.id) ?? [];
+  const allVisibleSelected = visibleTicketIds.length > 0
+    && visibleTicketIds.every((ticketId) => selectedTicketIds.has(ticketId));
+  const someVisibleSelected = visibleTicketIds.some((ticketId) => selectedTicketIds.has(ticketId));
+
+  const toggleVisibleTickets = () => {
+    if (allVisibleSelected) {
+      setSelectedTicketIds((current) => new Set([...current].filter((id) => !visibleTicketIds.includes(id))));
+      return;
+    }
+
+    const next = new Set(selectedTicketIds);
+    visibleTicketIds.forEach((id) => next.add(id));
+    if (next.size > 100) {
+      toast({
+        title: "Selection limit reached",
+        description: "You can assign up to 100 tickets at a time.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setSelectedTicketIds(next);
+  };
+
+  const assignSelectedTickets = async () => {
+    const assigneeId = Number(selectedAssigneeId);
+    if (!selectedTicketIds.size || !Number.isSafeInteger(assigneeId) || assigneeId < 1) return;
+
+    setIsBulkAssigning(true);
+    try {
+      const response = await fetch(getApiUrl("/api/tickets/bulk-assignment"), {
+        method: "PATCH",
+        headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ ticketIds: [...selectedTicketIds], assigneeId }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || "Unable to assign the selected tickets.");
+
+      toast({
+        title: "Tickets assigned",
+        description: `${body.updatedCount} ticket${body.updatedCount === 1 ? "" : "s"} assigned to ${agents.find((agent) => agent.id === assigneeId)?.name ?? "the selected agent"}.`,
+      });
+      setSelectedTicketIds(new Set());
+      await queryClient.invalidateQueries({ queryKey: ["/api/tickets"] });
+    } catch (assignError) {
+      toast({
+        title: "Bulk assignment failed",
+        description: assignError instanceof Error ? assignError.message : "Unable to assign the selected tickets.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsBulkAssigning(false);
+    }
+  };
 
   const getStatusColor = (status: TicketStatus) => {
     switch(status) {
@@ -197,10 +263,48 @@ export default function TicketList() {
             </div>
           </div>
 
+          {selectedTicketIds.size > 0 && (
+            <div className="mb-4 flex flex-wrap items-center gap-3 rounded-md border bg-muted/30 p-3">
+              <span className="text-sm font-medium">{selectedTicketIds.size} selected</span>
+              <Select value={selectedAssigneeId} onValueChange={setSelectedAssigneeId}>
+                <SelectTrigger className="w-[220px]" disabled={agentsQuery.isLoading || agents.length === 0}>
+                  <SelectValue placeholder={agentsQuery.isLoading ? "Loading agents..." : "Select an agent"} />
+                </SelectTrigger>
+                <SelectContent>
+                  {agents.map((agent) => (
+                    <SelectItem key={agent.id} value={String(agent.id)}>{agent.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {agentsQuery.isError && <span className="text-sm text-destructive">Agent list unavailable.</span>}
+              <Button
+                onClick={() => void assignSelectedTickets()}
+                disabled={isBulkAssigning || !selectedAssigneeId || agentsQuery.isError}
+              >
+                {isBulkAssigning ? "Assigning..." : "Assign tickets"}
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => setSelectedTicketIds(new Set())}
+                disabled={isBulkAssigning}
+              >
+                Clear selection
+              </Button>
+            </div>
+          )}
+
           <div className="rounded-md border">
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-[44px]">
+                    <Checkbox
+                      aria-label="Select all tickets on this page"
+                      checked={allVisibleSelected ? true : someVisibleSelected ? "indeterminate" : false}
+                      onCheckedChange={toggleVisibleTickets}
+                      disabled={isLoading || visibleTicketIds.length === 0}
+                    />
+                  </TableHead>
                   <TableHead className="w-[80px]">ID</TableHead>
                   <TableHead>Subject</TableHead>
                   <TableHead>Organization</TableHead>
@@ -213,19 +317,44 @@ export default function TicketList() {
               <TableBody>
                 {isLoading ? (
                   <TableRow>
-                    <TableCell colSpan={7} className="h-24 text-center">Loading...</TableCell>
+                    <TableCell colSpan={8} className="h-24 text-center">Loading...</TableCell>
                   </TableRow>
                 ) : isError ? (
                   <TableRow>
-                    <TableCell colSpan={7} className="h-24 text-center text-destructive">{error instanceof Error ? error.message : "Unable to load tickets."}</TableCell>
+                    <TableCell colSpan={8} className="h-24 text-center text-destructive">{error instanceof Error ? error.message : "Unable to load tickets."}</TableCell>
                   </TableRow>
                 ) : data?.data.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={7} className="h-24 text-center">No tickets found.</TableCell>
+                    <TableCell colSpan={8} className="h-24 text-center">No tickets found.</TableCell>
                   </TableRow>
                 ) : (
                   data?.data.map((ticket) => (
                     <TableRow key={ticket.id} className="hover:bg-muted/50 cursor-pointer group">
+                      <TableCell>
+                        <Checkbox
+                          aria-label={`Select ticket ${ticket.id}`}
+                          checked={selectedTicketIds.has(ticket.id)}
+                          onCheckedChange={(checked) => {
+                            if (checked && !selectedTicketIds.has(ticket.id) && selectedTicketIds.size >= 100) {
+                              toast({
+                                title: "Selection limit reached",
+                                description: "You can assign up to 100 tickets at a time.",
+                                variant: "destructive",
+                              });
+                              return;
+                            }
+                            setSelectedTicketIds((current) => {
+                              const next = new Set(current);
+                              if (checked) {
+                                next.add(ticket.id);
+                              } else {
+                                next.delete(ticket.id);
+                              }
+                              return next;
+                            });
+                          }}
+                        />
+                      </TableCell>
                       <TableCell className="font-mono text-xs text-muted-foreground">
                         <Link href={`/tickets/${ticket.id}`} className="hover:underline">#{ticket.id}</Link>
                       </TableCell>

@@ -20,6 +20,56 @@ interface UseUploadOptions {
   onError?: (error: Error) => void;
 }
 
+const MAX_COMPRESSED_IMAGE_BYTES = 1536 * 1024;
+const IMAGE_MAX_DIMENSION = 1920;
+const IMAGE_QUALITIES = [0.82, 0.72, 0.62, 0.52, 0.42];
+const IMAGE_DIMENSIONS = [IMAGE_MAX_DIMENSION, 1600, 1280, 960];
+
+async function compressImageFile(file: File): Promise<File> {
+  if (!file.type.toLowerCase().startsWith('image/') || file.type.toLowerCase() === 'image/svg+xml') {
+    return file;
+  }
+  if (typeof createImageBitmap !== 'function') {
+    throw new Error('This browser cannot compress images. Update your browser and try again.');
+  }
+
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    throw new Error('This image format could not be opened for compression.');
+  }
+
+  try {
+    const canvas = document.createElement('canvas');
+    for (const maxDimension of IMAGE_DIMENSIONS) {
+      const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Image compression is unavailable in this browser.');
+
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      for (const quality of IMAGE_QUALITIES) {
+        const compressed = await new Promise<Blob | null>((resolve) => {
+          canvas.toBlob(resolve, 'image/jpeg', quality);
+        });
+        if (compressed && compressed.size > 0 && compressed.size <= MAX_COMPRESSED_IMAGE_BYTES) {
+          const baseName = file.name.replace(/\.[^.]+$/, '');
+          return new File([compressed], `${baseName}.jpg`, {
+            type: 'image/jpeg',
+            lastModified: file.lastModified,
+          });
+        }
+      }
+    }
+  } finally {
+    bitmap.close();
+  }
+
+  throw new Error('The image could not be compressed below 1.5 MB.');
+}
+
 function getAuthToken(): string | null {
   if (typeof window === 'undefined') return null;
   return window.localStorage.getItem('userToken')
@@ -151,9 +201,9 @@ export function useUpload(options: UseUploadOptions = {}) {
 
       try {
         setProgress(10);
-        // Prefer direct DB-backed upload when available
+        const uploadFile = await compressImageFile(file);
         setProgress(20);
-        const uploadResponse = await directUpload(file);
+        const uploadResponse = await directUpload(uploadFile);
 
         setProgress(100);
         options.onSuccess?.(uploadResponse);

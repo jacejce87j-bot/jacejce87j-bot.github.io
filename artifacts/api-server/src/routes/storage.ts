@@ -20,6 +20,7 @@ const imagePairUpload = multer({
   fileFilter: (_req, file, callback) => callback(null, file.mimetype.toLowerCase().startsWith('image/')),
 }).single('original');
 const MAX_PREVIEW_BYTES = 512 * 1024;
+const MAX_COMPRESSED_IMAGE_BYTES = 1536 * 1024;
 const UPLOAD_ID_PATTERN = /^[a-zA-Z0-9_-]{12,128}$/;
 
 function hasAuthenticatedSession(req: Request): boolean {
@@ -69,9 +70,14 @@ function serializeImageUpload(row: {
     size: row.size ?? 0,
     contentType: row.content_type ?? 'application/octet-stream',
     objectPath: `/objects/${row.id}`,
-    ...(row.preview_id ? { previewObjectPath: `/objects/${row.preview_id}` } : {}),
+    previewObjectPath: `/objects/${row.preview_id ?? row.id}`,
     uploadedAt: new Date(row.created_at).toISOString(),
   };
+}
+
+function jpegFilename(filename: string): string {
+  const extensionIndex = filename.lastIndexOf('.');
+  return `${extensionIndex > 0 ? filename.slice(0, extensionIndex) : filename}.jpg`;
 }
 
 router.get('/storage/uploads/image-pair/:uploadId', async (req: Request, res: Response) => {
@@ -137,7 +143,8 @@ router.post('/storage/uploads/image-pair', (req: Request, res: Response, next) =
     previewSize?: unknown;
   };
   const original = req.file?.buffer;
-  const preview = decodeBase64(body?.previewDataBase64);
+  const hasPreview = typeof body?.previewDataBase64 !== 'undefined';
+  const preview = hasPreview ? decodeBase64(body?.previewDataBase64) : null;
   const uploadId = body?.uploadId;
   const originalName = body?.originalName;
   const originalSize = Number(body?.originalSize);
@@ -150,15 +157,18 @@ router.post('/storage/uploads/image-pair', (req: Request, res: Response, next) =
     typeof originalName !== 'string' ||
     !originalName.trim() ||
     !Number.isSafeInteger(originalSize) ||
-    typeof body?.previewSize === 'undefined' ||
-    !Number.isSafeInteger(previewSize) ||
     !original ||
-    !preview ||
+    (hasPreview && (
+      !preview ||
+      typeof body?.previewSize === 'undefined' ||
+      !Number.isSafeInteger(previewSize) ||
+      preview.length !== previewSize ||
+      preview.length > MAX_PREVIEW_BYTES
+    )) ||
     !contentType.startsWith('image/') ||
     (req.file && req.file.mimetype.toLowerCase() !== contentType) ||
     original.length !== originalSize ||
-    preview.length !== previewSize ||
-    preview.length > MAX_PREVIEW_BYTES
+    originalSize <= 0
   ) {
     res.status(400).json({ error: 'Image upload metadata or file contents are invalid' });
     return;
@@ -167,8 +177,11 @@ router.post('/storage/uploads/image-pair', (req: Request, res: Response, next) =
     res.status(413).json({ error: 'Original image is too large' });
     return;
   }
-  if (!preview.length) {
-    res.status(400).json({ error: 'Image preview is empty' });
+  const storedImage = preview ?? original;
+  const storedContentType = preview ? 'image/jpeg' : contentType;
+  const storedName = preview ? jpegFilename(originalName) : originalName;
+  if (!storedImage.length || storedImage.length > MAX_COMPRESSED_IMAGE_BYTES) {
+    res.status(413).json({ error: 'Compressed image must be no larger than 1.5 MB' });
     return;
   }
 
@@ -176,50 +189,53 @@ router.post('/storage/uploads/image-pair', (req: Request, res: Response, next) =
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const originalInsert = await client.query(
-      `INSERT INTO attachments (filename, content_type, size, uploaded_by, data, upload_key)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT (upload_key) WHERE upload_key IS NOT NULL DO NOTHING
-       RETURNING id, preview_id, filename, content_type, size, created_at`,
-      [originalName, contentType, originalSize, uploadedBy, original, uploadId],
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [uploadId]);
+    const existingResult = await client.query(
+      `SELECT original.id, original.preview_id, original.filename, original.content_type,
+              original.size, original.created_at, original.data,
+              preview.data AS preview_data, preview.size AS preview_size,
+              preview.content_type AS preview_content_type
+       FROM attachments original
+       LEFT JOIN attachments preview ON preview.id = original.preview_id
+       WHERE original.upload_key = $1
+       FOR UPDATE OF original`,
+      [uploadId],
     );
-
-    let originalRow = originalInsert.rows[0];
-    if (!originalRow) {
-      const existing = await client.query(
-        `SELECT id, preview_id, filename, content_type, size, created_at
-         FROM attachments
-         WHERE upload_key = $1
-         FOR UPDATE`,
-        [uploadId],
-      );
-      originalRow = existing.rows[0];
+    const existingRow = existingResult.rows[0];
+    if (existingRow) {
+      const existingImage = existingRow.preview_id ? existingRow.preview_data : existingRow.data;
+      const existingName = existingRow.preview_id ? jpegFilename(existingRow.filename) : existingRow.filename;
+      const existingType = existingRow.preview_id ? existingRow.preview_content_type : existingRow.content_type;
+      const existingSize = existingRow.preview_id ? existingRow.preview_size : existingRow.size;
       if (
-        !originalRow ||
-        originalRow.filename !== originalName ||
-        originalRow.content_type !== contentType ||
-        Number(originalRow.size) !== originalSize ||
-        !originalRow.preview_id
+        existingName !== storedName ||
+        existingType !== storedContentType ||
+        Number(existingSize) !== storedImage.length ||
+        !Buffer.from(existingImage ?? []).equals(storedImage)
       ) {
         await client.query('ROLLBACK');
-        res.status(409).json({ error: 'Upload ID was already used for a different or incomplete image' });
+        res.status(409).json({ error: 'Upload ID was already used for a different image' });
         return;
       }
       await client.query('COMMIT');
-      res.json(serializeImageUpload(originalRow));
+      res.json(serializeImageUpload({
+        ...existingRow,
+        ...(existingRow.preview_id ? { id: existingRow.preview_id, preview_id: null } : {}),
+        filename: existingName,
+        content_type: existingType,
+        size: existingSize,
+      }));
       return;
     }
 
-    const previewInsert = await client.query(
-      `INSERT INTO attachments (filename, content_type, size, uploaded_by, data)
-       VALUES ($1, 'image/jpeg', $2, $3, $4)
-       RETURNING id`,
-      [`${originalName}.preview.jpg`, preview.length, uploadedBy, preview],
+    const insertResult = await client.query(
+      `INSERT INTO attachments (filename, content_type, size, uploaded_by, data, upload_key)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id, preview_id, filename, content_type, size, created_at`,
+      [storedName, storedContentType, storedImage.length, uploadedBy, storedImage, uploadId],
     );
-    originalRow.preview_id = previewInsert.rows[0].id;
-    await client.query('UPDATE attachments SET preview_id = $1 WHERE id = $2', [originalRow.preview_id, originalRow.id]);
     await client.query('COMMIT');
-    res.json(serializeImageUpload(originalRow));
+    res.json(serializeImageUpload(insertResult.rows[0]));
   } catch (error) {
     await client.query('ROLLBACK').catch((rollbackError) => {
       req.log.error({ err: rollbackError }, 'Failed to roll back image upload transaction');

@@ -14,8 +14,8 @@ export type TicketUploadProgress = {
   progress: number | null;
 };
 
-const PREVIEW_TARGET_BYTES = 300 * 1024;
-const PREVIEW_MAX_BYTES = 512 * 1024;
+const MAX_COMPRESSED_IMAGE_BYTES = 1536 * 1024;
+const IMAGE_MAX_DIMENSION = 1920;
 const IMAGE_TYPES_BY_EXTENSION: Record<string, string> = {
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
@@ -61,39 +61,33 @@ export async function pickTicketFiles(): Promise<PickedTicketFile[]> {
   return result.canceled ? [] : result.assets;
 }
 
-function base64ByteLength(base64: string) {
-  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
-  return Math.floor((base64.length * 3) / 4) - padding;
-}
-
-async function createImagePreview(uri: string) {
+async function createCompressedImage(uri: string) {
   const dimensions = await new Promise<{ width: number; height: number }>((resolve, reject) => {
     Image.getSize(uri, (width, height) => resolve({ width, height }), reject);
   });
-  const attempts = [
-    { maxDimension: 1280, quality: 0.62 },
-    { maxDimension: 1280, quality: 0.45 },
-    { maxDimension: 960, quality: 0.38 },
-    { maxDimension: 640, quality: 0.32 },
-    { maxDimension: 480, quality: 0.28 },
-  ];
+  const maxDimensions = [IMAGE_MAX_DIMENSION, 1600, 1280, 960];
+  const qualities = [0.82, 0.72, 0.62, 0.52, 0.42];
 
-  for (const attempt of attempts) {
-    const resize = dimensions.width >= dimensions.height
-      ? { width: Math.min(dimensions.width, attempt.maxDimension) }
-      : { height: Math.min(dimensions.height, attempt.maxDimension) };
-    const result = await manipulateAsync(
-      uri,
-      [{ resize }],
-      { base64: true, compress: attempt.quality, format: SaveFormat.JPEG },
-    );
-    if (!result.base64) throw new Error('The image preview could not be generated.');
-    const size = base64ByteLength(result.base64);
-    if (size <= PREVIEW_TARGET_BYTES) return { base64: result.base64, size };
-    if (size <= PREVIEW_MAX_BYTES && attempt.maxDimension === 480) return { base64: result.base64, size };
+  for (const maxDimension of maxDimensions) {
+    const ratio = Math.min(1, maxDimension / Math.max(dimensions.width, dimensions.height));
+    const resize = {
+      width: Math.max(1, Math.round(dimensions.width * ratio)),
+      height: Math.max(1, Math.round(dimensions.height * ratio)),
+    };
+    for (const quality of qualities) {
+      const result = await manipulateAsync(
+        uri,
+        [{ resize }],
+        { compress: quality, format: SaveFormat.JPEG },
+      );
+      const size = new ExpoFile(result.uri).size;
+      if (size > 0 && size <= MAX_COMPRESSED_IMAGE_BYTES) {
+        return { uri: result.uri, size };
+      }
+    }
   }
 
-  throw new Error('The image preview could not be reduced below 512 KB.');
+  throw new Error('The image could not be compressed below 1.5 MB.');
 }
 
 async function getExistingImageUpload(uploadId: string, token: string): Promise<TicketAttachment | null> {
@@ -154,19 +148,20 @@ async function uploadImagePair(
     throw new Error('The original image exceeds the 15 MB upload limit.');
   }
 
-  const preview = await createImagePreview(file.uri);
+  const compressedImage = await createCompressedImage(file.uri);
+  const compressedName = file.name.replace(/\.[^.]+$/, '') + '.jpg';
+  const compressedFile = new ExpoFile(compressedImage.uri);
+  const compressedType = 'image/jpeg';
   if (typeof window !== 'undefined' && typeof window.document !== 'undefined') {
-    const originalResponse = await fetch(file.uri);
-    if (!originalResponse.ok) throw new Error('The selected image could not be read.');
-    const originalBuffer = await originalResponse.arrayBuffer();
+    const compressedResponse = await fetch(compressedImage.uri);
+    if (!compressedResponse.ok) throw new Error('The compressed image could not be read.');
+    const compressedBuffer = await compressedResponse.arrayBuffer();
     const formData = new FormData();
-    formData.append('original', new Blob([originalBuffer], { type: contentType }), file.name);
+    formData.append('original', new Blob([compressedBuffer], { type: compressedType }), compressedName);
     formData.append('uploadId', uploadId);
-    formData.append('originalName', file.name);
-    formData.append('originalSize', String(originalSize));
-    formData.append('contentType', contentType);
-    formData.append('previewDataBase64', preview.base64);
-    formData.append('previewSize', String(preview.size));
+    formData.append('originalName', compressedName);
+    formData.append('originalSize', String(compressedImage.size));
+    formData.append('contentType', compressedType);
     const response = await fetchWithFallback('/api/storage/uploads/image-pair', {
       method: 'POST',
       headers: {
@@ -178,22 +173,19 @@ async function uploadImagePair(
     return parseUploadedAttachment(body, response.status);
   }
 
-  const previewBase64 = preview.base64;
   let lastError: Error | null = null;
   for (const baseUrl of [PRIMARY_API, BACKUP_API]) {
-    const task = new UploadTask(originalFile, `${baseUrl.replace(/\/+$/, '')}/api/storage/uploads/image-pair`, {
+    const task = new UploadTask(compressedFile, `${baseUrl.replace(/\/+$/, '')}/api/storage/uploads/image-pair`, {
       uploadType: UploadType.MULTIPART,
       fieldName: 'original',
-      mimeType: contentType,
+      mimeType: compressedType,
       sessionType: 'foreground',
       headers: { Authorization: authHeader(token) },
       parameters: {
         uploadId,
-        originalName: file.name,
-        originalSize: String(originalSize),
-        contentType,
-        previewDataBase64: previewBase64,
-        previewSize: String(preview.size),
+        originalName: compressedName,
+        originalSize: String(compressedImage.size),
+        contentType: compressedType,
       },
       onProgress: (progress) => {
         if (progress.totalBytes > 0) onProgress?.(Math.min(100, Math.round((progress.bytesSent / progress.totalBytes) * 100)));

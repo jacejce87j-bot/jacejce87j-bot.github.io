@@ -1,6 +1,6 @@
 import { Feather } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult, type BarcodeType } from 'expo-camera';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -57,15 +57,20 @@ type Props = {
 export function BarcodeScannerModal({ visible, fieldLabel, onClose, onScanned }: Props) {
   const colors = useColors();
   const [permission, requestPermission] = useCameraPermissions();
-  const hasScanned = useRef(false);
+  const [hasScanned, setHasScanned] = useState(false);
+  const scanLock = useRef(false);
 
   useEffect(() => {
-    if (visible) hasScanned.current = false;
+    if (!visible) {
+      scanLock.current = false;
+      setHasScanned(false);
+    }
   }, [visible]);
 
   const handleBarcodeScanned = (result: BarcodeScanningResult) => {
-    if (hasScanned.current || !result.data.trim()) return;
-    hasScanned.current = true;
+    if (scanLock.current || !result.data.trim()) return;
+    scanLock.current = true;
+    setHasScanned(true);
     onScanned(result.data.trim());
   };
 
@@ -101,7 +106,7 @@ export function BarcodeScannerModal({ visible, fieldLabel, onClose, onScanned }:
               style={styles.camera}
               facing="back"
               barcodeScannerSettings={{ barcodeTypes: BARCODE_TYPES }}
-              onBarcodeScanned={hasScanned.current ? undefined : handleBarcodeScanned}
+              onBarcodeScanned={hasScanned ? undefined : handleBarcodeScanned}
             >
               <View pointerEvents="none" style={styles.scanFrameContainer}>
                 <View style={styles.scanFrame} />

@@ -20,12 +20,16 @@ import knowledgeBaseRouter from "./knowledge-base";
 import reportBuilderRouter from "./report-builder";
 import stockRouter from "./stock";
 import auditEventsRouter from "./audit-events";
+import salesRouter from "./sales";
+import { requireSalesAccess, restrictSalespersonToSales } from "../middlewares/requireSalesAccess";
 
 const router: IRouter = Router();
 
 router.use(healthRouter);
 router.use(authRouter);
-router.use(requireAuth, requireAdmin, usersRouter);
+router.use(usersRouter);
+router.use("/sales", requireAuth, requireSalesAccess, salesRouter);
+router.use(restrictSalespersonToSales);
 router.use(requireAuth, requireStaff, storageRouter);
 router.use(requireAuth, requireStaff);
 router.use("/audit-events", auditEventsRouter);

@@ -2,8 +2,11 @@ import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { db, usersTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
+import { requireAdmin } from "../middlewares/requireAdmin";
+import { requireAuth } from "../middlewares/requireAuth";
 
 const router = Router();
+router.use("/users", requireAuth, requireAdmin);
 
 router.get("/users", async (req, res) => {
   try {

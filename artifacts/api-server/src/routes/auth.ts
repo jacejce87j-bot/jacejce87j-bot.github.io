@@ -1,6 +1,6 @@
 import { GetCurrentAuthUserResponse } from "@workspace/api-zod";
-import { db, usersTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { agentsTable, db, usersTable } from "@workspace/db";
+import { eq, sql } from "drizzle-orm";
 import { Router, type IRouter, type Request, type Response } from "express";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
@@ -42,6 +42,18 @@ router.post("/auth/login", async (req: Request, res: Response) => {
 
     if (!user) {
       res.status(401).json({ error: "Invalid email or password." });
+      return;
+    }
+    if (user.isArchived) {
+      res.status(403).json({ error: "This account has been archived. Contact an administrator." });
+      return;
+    }
+    const [agent] = await db.select({ isArchived: agentsTable.isArchived })
+      .from(agentsTable)
+      .where(sql`lower(${agentsTable.email}) = ${normalizedEmail}`)
+      .limit(1);
+    if (agent?.isArchived) {
+      res.status(403).json({ error: "This agent profile has been archived. Contact an administrator." });
       return;
     }
 
@@ -108,7 +120,11 @@ router.get("/auth/user", (req: Request, res: Response) => {
     res.json({
       ...parsed,
       user: parsed.user
-        ? { ...parsed.user, mustChangePassword: req.mustChangePassword ?? false }
+        ? {
+          ...parsed.user,
+          mustChangePassword: req.mustChangePassword ?? false,
+          isSalesperson: req.isSalesperson ?? false,
+        }
         : null,
     });
   } catch {

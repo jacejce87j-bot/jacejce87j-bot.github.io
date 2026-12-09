@@ -41,6 +41,7 @@ import {
 } from "@workspace/api-zod";
 import { notifyMentionedContacts, resolveMentionedContacts } from "../lib/mentions";
 import { notifyTicketAssignee } from "../lib/ticket-assignment-email";
+import { notifyTicketAssigneePush } from "../lib/ticket-assignment-push";
 import { addBusinessMinutes, getDefaultBusinessHoursSchedule } from "../lib/business-hours";
 import { evaluateTicketSla } from "../lib/ticket-sla";
 import { evaluateTicketRules } from "../lib/ticket-rules";
@@ -602,12 +603,19 @@ router.post("/", async (req, res) => {
         email: agentsTable.email,
       }).from(agentsTable).where(eq(agentsTable.id, ticket.assigneeId));
       if (assignee) {
-        await notifyTicketAssignee({
-          ticketId: ticket.id,
-          ticketSubject: ticket.subject,
-          assigneeName: assignee.name,
-          assigneeEmail: assignee.email,
-        });
+        await Promise.all([
+          notifyTicketAssignee({
+            ticketId: ticket.id,
+            ticketSubject: ticket.subject,
+            assigneeName: assignee.name,
+            assigneeEmail: assignee.email,
+          }),
+          notifyTicketAssigneePush({
+            ticketId: ticket.id,
+            ticketSubject: ticket.subject,
+            assigneeEmail: assignee.email,
+          }),
+        ]);
       }
     }
 
@@ -742,12 +750,19 @@ router.patch("/bulk-assignment", async (req, res) => {
     }
 
     for (const ticket of updatedTickets) {
-      await notifyTicketAssignee({
-        ticketId: ticket.id,
-        ticketSubject: ticket.subject,
-        assigneeName: assignee.name,
-        assigneeEmail: assignee.email,
-      });
+      await Promise.all([
+        notifyTicketAssignee({
+          ticketId: ticket.id,
+          ticketSubject: ticket.subject,
+          assigneeName: assignee.name,
+          assigneeEmail: assignee.email,
+        }),
+        notifyTicketAssigneePush({
+          ticketId: ticket.id,
+          ticketSubject: ticket.subject,
+          assigneeEmail: assignee.email,
+        }),
+      ]);
       broadcast({
         type: "ticket:assigned",
         ticketId: ticket.id,
@@ -861,12 +876,19 @@ router.patch("/:id", async (req, res) => {
     });
   }
   if (assigneeChanged && agent) {
-    await notifyTicketAssignee({
-      ticketId: ticket.id,
-      ticketSubject: ticket.subject,
-      assigneeName: agent.name,
-      assigneeEmail: agent.email,
-    });
+    await Promise.all([
+      notifyTicketAssignee({
+        ticketId: ticket.id,
+        ticketSubject: ticket.subject,
+        assigneeName: agent.name,
+        assigneeEmail: agent.email,
+      }),
+      notifyTicketAssigneePush({
+        ticketId: ticket.id,
+        ticketSubject: ticket.subject,
+        assigneeEmail: agent.email,
+      }),
+    ]);
     broadcast({
       type: "ticket:assigned",
       ticketId: ticket.id,

@@ -29,6 +29,10 @@ export default function IndexScreen() {
                 router.replace('/(auth)/change-password');
                 return;
               }
+              if (body?.user?.isSalesperson === true) {
+                router.replace('/(tabs)/sales');
+                return;
+              }
             } else {
               console.warn(`Could not check password-change requirement (HTTP ${response.status}).`);
             }

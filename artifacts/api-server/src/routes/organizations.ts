@@ -8,7 +8,6 @@ import {
   UpdateOrganizationBody,
   UpdateOrganizationParams,
   GetOrganizationParams,
-  DeleteOrganizationParams,
   ListOrganizationsQueryParams,
 } from "@workspace/api-zod";
 
@@ -114,18 +113,22 @@ router.get("/", async (req, res) => {
   const page = query.page ?? 1;
   const limit = query.limit ?? 25;
   const offset = (page - 1) * limit;
-
-  let baseQuery = db.select().from(organizationsTable);
-  if (query.q) {
-    baseQuery = baseQuery.where(ilike(organizationsTable.name, `%${query.q}%`)) as typeof baseQuery;
+  const includeArchived = req.query.includeArchived === "true";
+  if (includeArchived && req.user?.role !== "admin") {
+    return res.status(403).json({ error: "Administrator access required." });
   }
+  const filters = [
+    includeArchived ? undefined : eq(organizationsTable.isArchived, false),
+    query.q ? ilike(organizationsTable.name, `%${query.q}%`) : undefined,
+  ];
 
   const [totalRow] = await db
     .select({ cnt: count() })
     .from(organizationsTable)
-    .where(query.q ? ilike(organizationsTable.name, `%${query.q}%`) : undefined);
+    .where(and(...filters));
 
-  const orgs = await baseQuery.limit(limit).offset(offset).orderBy(organizationsTable.name);
+  const orgs = await db.select().from(organizationsTable)
+    .where(and(...filters)).limit(limit).offset(offset).orderBy(organizationsTable.name);
 
   const contactCounts = await db
     .select({ organizationId: contactsTable.organizationId, cnt: count() })
@@ -147,6 +150,7 @@ router.get("/", async (req, res) => {
     plan: o.plan,
     address: o.address,
     notes: o.notes,
+    isArchived: o.isArchived,
     contactCount: contactMap.get(o.id) ?? 0,
     ticketCount: ticketMap.get(o.id) ?? 0,
     createdAt: o.createdAt.toISOString(),
@@ -185,10 +189,36 @@ router.patch("/:id", async (req, res) => {
   res.json({ ...org, contactCount: 0, ticketCount: 0, createdAt: org.createdAt.toISOString(), updatedAt: org.updatedAt.toISOString() });
 });
 
+router.patch("/:id/archive", async (req, res) => {
+  if (req.user?.role !== "admin") return res.status(403).json({ error: "Administrator access required." });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: "Invalid organization id." });
+  const [org] = await db.update(organizationsTable).set({
+    isArchived: true,
+    archivedAt: new Date(),
+    archivedByUserId: req.user.id,
+    updatedAt: new Date(),
+  }).where(eq(organizationsTable.id, id)).returning({ id: organizationsTable.id });
+  if (!org) return res.status(404).json({ error: "Organization not found." });
+  res.json({ data: org });
+});
+
+router.patch("/:id/unarchive", async (req, res) => {
+  if (req.user?.role !== "admin") return res.status(403).json({ error: "Administrator access required." });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: "Invalid organization id." });
+  const [org] = await db.update(organizationsTable).set({
+    isArchived: false,
+    archivedAt: null,
+    archivedByUserId: null,
+    updatedAt: new Date(),
+  }).where(eq(organizationsTable.id, id)).returning({ id: organizationsTable.id });
+  if (!org) return res.status(404).json({ error: "Organization not found." });
+  res.json({ data: org });
+});
+
 router.delete("/:id", async (req, res) => {
-  const { id } = DeleteOrganizationParams.parse({ id: Number(req.params.id) });
-  await db.delete(organizationsTable).where(eq(organizationsTable.id, id));
-  res.status(204).send();
+  return res.status(405).json({ error: "Organizations are archived instead of deleted." });
 });
 
 export default router;

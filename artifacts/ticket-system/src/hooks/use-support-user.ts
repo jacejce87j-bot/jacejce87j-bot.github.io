@@ -7,6 +7,7 @@ export interface SupportUser {
   firstName?: string;
   lastName?: string;
   role?: string;
+  isSalesperson?: boolean;
   profileImageUrl?: string | null;
   mustChangePassword?: boolean;
 }

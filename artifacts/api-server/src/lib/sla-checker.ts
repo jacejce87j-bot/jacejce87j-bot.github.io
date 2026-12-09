@@ -6,6 +6,7 @@ import { getBusinessMinutesBetween, getDefaultBusinessHoursSchedule } from "./bu
 import { broadcast } from "./ws-manager";
 import { logger } from "./logger";
 import { writeAuditEvent } from "./audit";
+import { notifyTicketAssigneePush } from "./ticket-assignment-push";
 
 const WARNING_MINUTES = 30;
 const ASSIGNMENT_BREACH_MINUTES = 60;
@@ -18,6 +19,7 @@ async function findLeastLoadedOnlineAgent(excludedAgentIds: number[] = []) {
     .select({
       id: agentsTable.id,
       name: agentsTable.name,
+      email: agentsTable.email,
       isOnline: agentsTable.isOnline,
     })
     .from(agentsTable)
@@ -171,6 +173,12 @@ export async function runAssignmentBreachEscalation(): Promise<{ checked: number
       eventType: "request_completed",
       statusCode: 200,
       succeeded: true,
+    });
+
+    await notifyTicketAssigneePush({
+      ticketId: ticket.id,
+      ticketSubject: ticket.subject,
+      assigneeEmail: leastLoadedAgent.email,
     });
 
     escalated += 1;

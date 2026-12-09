@@ -1,7 +1,8 @@
 import { getApiUrl, getAuthHeaders } from "@/lib/api";
 import { useState } from "react";
 import { AppLayout } from "@/components/layout";
-import { useListAgents, getListAgentsQueryKey, useCreateAgent } from "@workspace/api-client-react";
+import { getListAgentsQueryKey, useCreateAgent } from "@workspace/api-client-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { getInitials } from "@/lib/utils";
@@ -11,24 +12,53 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Plus, Trash2 } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { Plus, Archive, ArchiveRestore, BadgeCheck } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { useSupportUser } from "@/hooks/use-support-user";
+
+type ManagedAgent = {
+  id: number;
+  name: string;
+  email: string;
+  role: string;
+  avatarUrl?: string | null;
+  isOnline?: boolean;
+  openTicketCount?: number;
+  isSalesperson: boolean;
+  isArchived: boolean;
+  createdAt: string;
+};
 
 export default function AgentList() {
   const [open, setOpen] = useState(false);
+  const [includeArchived, setIncludeArchived] = useState(false);
   const [form, setForm] = useState({ name: "", email: "", role: "agent" });
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const { data: agents, isLoading } = useListAgents({ 
-    query: { 
-      queryKey: getListAgentsQueryKey() 
-    } 
+  const { user } = useSupportUser();
+  const { data: agents, isLoading, error } = useQuery({
+    queryKey: ["/api/agents/manage", user?.role, includeArchived],
+    queryFn: async (): Promise<ManagedAgent[]> => {
+      const isAdmin = user?.role === "admin";
+      const path = isAdmin
+        ? `/api/agents/manage${includeArchived ? "?includeArchived=true" : ""}`
+        : "/api/agents";
+      const response = await fetch(getApiUrl(path), { headers: getAuthHeaders() });
+      if (!response.ok) throw new Error("Could not load agent management data.");
+      const rows = await response.json();
+      return rows.map((agent: Omit<ManagedAgent, "isSalesperson" | "isArchived"> & Partial<Pick<ManagedAgent, "isSalesperson" | "isArchived">>) => ({
+        ...agent,
+        isSalesperson: agent.isSalesperson ?? false,
+        isArchived: agent.isArchived ?? false,
+      }));
+    },
+    enabled: Boolean(user),
   });
   const createAgent = useCreateAgent({
     mutation: {
       onSuccess: () => {
         queryClient.invalidateQueries({ queryKey: getListAgentsQueryKey() });
+        queryClient.invalidateQueries({ queryKey: ["/api/agents/manage"] });
         setForm({ name: "", email: "", role: "agent" });
         setOpen(false);
         toast({ title: "Agent added", description: "The new team member is ready to be assigned tickets." });
@@ -37,23 +67,41 @@ export default function AgentList() {
     },
   });
 
-  const handleDeleteAgent = async (agentId: number) => {
-    const ok = window.confirm("Delete this agent?");
+  const handleArchiveAgent = async (agentId: number, archived: boolean) => {
+    const action = archived ? "restore" : "archive";
+    const ok = window.confirm(`${action === "archive" ? "Archive" : "Restore"} this agent?`);
     if (!ok) return;
 
     try {
-      const response = await fetch(getApiUrl(`/api/agents/${agentId}`), {
-        method: "DELETE",
+      const response = await fetch(getApiUrl(`/api/agents/${agentId}/${action === "archive" ? "archive" : "unarchive"}`), {
+        method: "PATCH",
         headers: getAuthHeaders(),
       });
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
-        throw new Error(body?.error || "Could not delete agent");
+        throw new Error(body?.error || `Could not ${action} agent`);
       }
-      queryClient.invalidateQueries({ queryKey: getListAgentsQueryKey() });
-      toast({ title: "Agent deleted" });
+      await queryClient.invalidateQueries({ queryKey: ["/api/agents/manage"] });
+      await queryClient.invalidateQueries({ queryKey: getListAgentsQueryKey() });
+      toast({ title: archived ? "Agent restored" : "Agent archived" });
     } catch (error: any) {
-      toast({ title: "Delete failed", description: error?.message || "Could not delete this agent.", variant: "destructive" });
+      toast({ title: "Agent update failed", description: error?.message || "Could not update this agent.", variant: "destructive" });
+    }
+  };
+
+  const handleSalespersonChange = async (agentId: number, isSalesperson: boolean) => {
+    try {
+      const response = await fetch(getApiUrl(`/api/agents/${agentId}/salesperson`), {
+        method: "PATCH",
+        headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ isSalesperson }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body?.error || "Could not update SalesDesk access.");
+      await queryClient.invalidateQueries({ queryKey: ["/api/agents/manage"] });
+      toast({ title: isSalesperson ? "SalesDesk access enabled" : "SalesDesk access removed" });
+    } catch (error) {
+      toast({ title: "SalesDesk access update failed", description: error instanceof Error ? error.message : "Try again.", variant: "destructive" });
     }
   };
 
@@ -80,8 +128,13 @@ export default function AgentList() {
             <h2 className="text-3xl font-bold tracking-tight">Agents</h2>
             <p className="text-muted-foreground">Create and manage the people who work your support queue.</p>
           </div>
-          <Button onClick={() => setOpen(true)}><Plus className="mr-2 h-4 w-4" /> Add agent</Button>
+          <div className="flex flex-wrap gap-2">
+            {user?.role === "admin" && <Button variant="outline" onClick={() => setIncludeArchived((current) => !current)}>{includeArchived ? "Hide archived" : "Show archived"}</Button>}
+            <Button onClick={() => setOpen(true)}><Plus className="mr-2 h-4 w-4" /> Add agent</Button>
+          </div>
         </div>
+
+        {error && <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">{error instanceof Error ? error.message : "Could not load agents."}</p>}
 
         {isLoading ? (
           <div className="p-8 text-center text-muted-foreground">Loading agents...</div>
@@ -98,8 +151,8 @@ export default function AgentList() {
                     </AvatarFallback>
                   </Avatar>
                   <div className="flex justify-end pt-2">
-                    <Badge variant={agent.isOnline ? "default" : "secondary"} className={agent.isOnline ? "bg-green-500 hover:bg-green-600 text-white" : ""}>
-                      {agent.isOnline ? 'Online' : 'Offline'}
+                    <Badge variant={agent.isArchived ? "destructive" : agent.isOnline ? "default" : "secondary"} className={!agent.isArchived && agent.isOnline ? "bg-green-500 hover:bg-green-600 text-white" : ""}>
+                      {agent.isArchived ? "Archived" : agent.isOnline ? "Online" : "Offline"}
                     </Badge>
                   </div>
                 </div>
@@ -118,13 +171,17 @@ export default function AgentList() {
                       <span className="font-medium">{agent.openTicketCount || 0}</span>
                     </div>
                   </div>
+                  {agent.isSalesperson && <Badge className="mt-3"><BadgeCheck className="mr-1 h-3 w-3" /> SalesDesk enabled</Badge>}
                   <div className="mt-4 flex justify-end">
-                    <Button variant="outline" size="sm" className="mr-2" onClick={() => void handlePresenceChange(agent.id, !agent.isOnline)}>
+                    {!agent.isArchived && <Button variant="outline" size="sm" className="mr-2" onClick={() => void handlePresenceChange(agent.id, !agent.isOnline)}>
                       Mark {agent.isOnline ? "offline" : "online"}
-                    </Button>
-                    <Button variant="destructive" size="sm" onClick={() => handleDeleteAgent(agent.id)}>
-                      <Trash2 className="mr-2 h-4 w-4" /> Delete
-                    </Button>
+                    </Button>}
+                    {user?.role === "admin" && !agent.isArchived && <Button variant="outline" size="sm" className="mr-2" onClick={() => void handleSalespersonChange(agent.id, !agent.isSalesperson)}>
+                      {agent.isSalesperson ? "Disable SalesDesk" : "Enable SalesDesk"}
+                    </Button>}
+                    {user?.role === "admin" && <Button variant={agent.isArchived ? "default" : "destructive"} size="sm" onClick={() => void handleArchiveAgent(agent.id, agent.isArchived)}>
+                      {agent.isArchived ? <><ArchiveRestore className="mr-2 h-4 w-4" /> Restore</> : <><Archive className="mr-2 h-4 w-4" /> Archive</>}
+                    </Button>}
                   </div>
                 </CardContent>
               </Card>

@@ -28,6 +28,7 @@ import ContactDetail from "@/pages/contacts/[id]";
 import OrganizationDetail from "@/pages/organizations/[id]";
 import Login from "@/pages/login";
 import PasswordChange from "@/pages/password-change";
+import SalesDesk from "@/pages/sales";
 import { useSupportUser } from "@/hooks/use-support-user";
 
 const queryClient = new QueryClient();
@@ -64,6 +65,17 @@ function AppRoutes() {
     return <PasswordChange />;
   }
 
+  if (user?.role === "agent" && user.isSalesperson) {
+    return (
+      <Switch>
+        <Route path="/sales/:section" component={SalesDesk} />
+        <Route>
+          <Redirect to="/sales/overview" />
+        </Route>
+      </Switch>
+    );
+  }
+
   // 3. Authenticated Route Tree (Direct children under Switch, no Fragments)
   return (
     <Switch>
@@ -96,9 +108,15 @@ function AppRoutes() {
       <Route path="/organizations/:id" component={OrganizationDetail} />
       <Route path="/agents" component={AgentList} />
       <Route path="/settings" component={Settings} />
+      {(user?.role === "admin" || user?.role === "supervisor") && <Route path="/sales" component={SalesDeskHomeRedirect} />}
+      {(user?.role === "admin" || user?.role === "supervisor") && <Route path="/sales/:section" component={SalesDesk} />}
       <Route component={NotFound} />
     </Switch>
   );
+}
+
+function SalesDeskHomeRedirect() {
+  return <Redirect to="/sales/overview" />;
 }
 
 function TicketCreationRoute() {

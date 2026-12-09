@@ -84,7 +84,7 @@ export default function SignInScreen() {
         }
 
         // Navigate to main workspace upon successful login
-        router.replace(data.user?.mustChangePassword ? '/(auth)/change-password' : '/(tabs)');
+        router.replace(data.user?.mustChangePassword ? '/(auth)/change-password' : '/');
       } else {
         throw new Error('No authentication token received.');
       }

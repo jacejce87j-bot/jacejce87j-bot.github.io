@@ -55,7 +55,7 @@ export default function ChangePasswordScreen() {
       }
 
       queryClient.setQueryData(getGetCurrentAuthUserQueryKey(), userResult);
-      router.replace('/(tabs)');
+      router.replace(userResult.user?.isSalesperson === true ? '/(tabs)/sales' : '/(tabs)');
     } catch (error) {
       Alert.alert(
         'Password update failed',

@@ -1,6 +1,6 @@
 import type { AuthUser } from "@workspace/api-zod";
-import { agentsTable, db, usersTable } from "@workspace/db";
-import { and, eq } from "drizzle-orm";
+import { agentsTable, db, usersTable, type Agent } from "@workspace/db";
+import { and, eq, sql } from "drizzle-orm";
 import { type NextFunction, type Request, type Response } from "express";
 import jwt from "jsonwebtoken";
 import { JWT_SECRET } from "../lib/jwt-secret";
@@ -14,6 +14,8 @@ declare global {
     interface Request {
       isAuthenticated(): this is AuthedRequest;
       user?: User;
+      agent?: Agent | null;
+      isSalesperson?: boolean;
       mustChangePassword?: boolean;
     }
 
@@ -85,6 +87,10 @@ export async function authMiddleware(
       next();
       return;
     }
+    if (dbUser.isArchived) {
+      res.status(401).json({ error: "Account archived." });
+      return;
+    }
     const normalizedRole = getAuthRole(dbUser.role);
     if (!normalizedRole) {
       logger.warn({ userId: dbUser.id, role: dbUser.role }, "Rejecting account with an unsupported role");
@@ -133,12 +139,19 @@ export async function authMiddleware(
 
     if (dbUser.email) {
       const [agent] = await db
-        .select({ id: agentsTable.id, isOnline: agentsTable.isOnline })
+        .select()
         .from(agentsTable)
-        .where(eq(agentsTable.email, dbUser.email))
+        .where(sql`lower(${agentsTable.email}) = ${dbUser.email.trim().toLowerCase()}`)
         .limit(1);
 
-      if (agent && !agent.isOnline) {
+      req.agent = agent ?? null;
+      if (agent?.isArchived) {
+        res.status(401).json({ error: "Agent profile archived." });
+        return;
+      }
+      req.isSalesperson = Boolean(normalizedRole === "agent" && agent?.isSalesperson && !agent.isArchived);
+
+      if (agent && !agent.isOnline && !agent.isArchived) {
         const requestId = req.id ? String(req.id) : null;
         const auditBase = {
           requestId,
@@ -172,6 +185,9 @@ export async function authMiddleware(
           succeeded: Boolean(updatedAgent),
         });
       }
+    } else {
+      req.agent = null;
+      req.isSalesperson = false;
     }
   } catch (error) {
     logger.error({ err: error, userId: decoded.id }, "Unable to load or audit authenticated account");

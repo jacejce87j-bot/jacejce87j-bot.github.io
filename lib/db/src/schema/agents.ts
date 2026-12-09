@@ -1,6 +1,7 @@
-import { pgTable, text, serial, boolean, integer, timestamp } from "drizzle-orm/pg-core";
+import { pgTable, text, serial, boolean, timestamp, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
+import { usersTable } from "./auth";
 
 export const agentsTable = pgTable("agents", {
   id: serial("id").primaryKey(),
@@ -9,6 +10,10 @@ export const agentsTable = pgTable("agents", {
   role: text("role").notNull().default("agent"),
   avatarUrl: text("avatar_url"),
   isOnline: boolean("is_online").notNull().default(false),
+  isSalesperson: boolean("is_salesperson").notNull().default(false),
+  isArchived: boolean("is_archived").notNull().default(false),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
+  archivedByUserId: varchar("archived_by_user_id").references(() => usersTable.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 });

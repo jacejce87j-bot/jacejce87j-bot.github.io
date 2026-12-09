@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, index, jsonb, pgTable, timestamp, varchar } from 'drizzle-orm/pg-core';
+import { boolean, index, jsonb, pgTable, timestamp, varchar, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
 // (IMPORTANT) This table is mandatory for Replit Auth, don't drop it.
 export const sessionsTable = pgTable(
@@ -24,6 +24,9 @@ export const usersTable = pgTable('users', {
   passwordHash: varchar('password_hash'),
   mustChangePassword: boolean('must_change_password').notNull().default(true),
   role: varchar('role').notNull().default('end_user'),
+  isArchived: boolean('is_archived').notNull().default(false),
+  archivedAt: timestamp('archived_at', { withTimezone: true }),
+  archivedByUserId: varchar('archived_by_user_id').references((): AnyPgColumn => usersTable.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true })
     .notNull()
     .defaultNow(),

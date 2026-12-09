@@ -40,6 +40,8 @@ import { createTicketUploadId, formatAttachmentSize, loadTicketAttachmentPreview
 import { KeyboardAwareScrollViewCompat } from '@/components/KeyboardAwareScrollViewCompat';
 import { getProductionApiBaseUrl } from '@/components/ProductionApiProvider';
 import { fetchWithFallback } from '@/lib/api';
+import { registerAssignmentPushNotifications, unregisterAssignmentPushNotifications } from '@/lib/push-notifications';
+import { tokenStorage } from '@/lib/storage';
 import { WebView } from 'react-native-webview';
 
 const getToken = async () => {
@@ -373,6 +375,23 @@ export default function AgentHomeScreen() {
     }
   }, [currentUserQuery.data]);
 
+  useEffect(() => {
+    if (!currentUser) return;
+
+    let cancelled = false;
+    void tokenStorage.getItem('userToken').then((token) => {
+      if (!cancelled && token) {
+        return registerAssignmentPushNotifications(token);
+      }
+    }).catch((error) => {
+      console.warn('Could not register this device for assignment notifications:', error);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.id]);
+
   const [activeAgentPicker, setActiveAgentPicker] = useState<number | null>(null);
   const [uploadingTicketId, setUploadingTicketId] = useState<number | null>(null);
   const [pendingTicketAttachments, setPendingTicketAttachments] = useState<Record<number, PendingTicketAttachment[]>>({});
@@ -622,7 +641,11 @@ export default function AgentHomeScreen() {
 
   const handleSignOut = async () => {
     try {
+      const token = await tokenStorage.getItem('userToken');
+      if (token) await unregisterAssignmentPushNotifications(token);
+      await tokenStorage.deleteItem('userToken');
       await AsyncStorage.removeItem('userToken');
+      delete (globalThis as any).__AUTH_TOKEN__;
       router.replace('/(auth)/sign-in');
     } catch (error) {
       Alert.alert('Sign Out Error', 'Could not clear session data.');

@@ -1,0 +1,1584 @@
+import { useEffect, useMemo, useState } from "react";
+import { Link, useLocation } from "wouter";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AppLayout } from "@/components/layout";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { getApiUrl, getAuthHeaders } from "@/lib/api";
+import { useSupportUser } from "@/hooks/use-support-user";
+import { useToast } from "@/hooks/use-toast";
+import { Download, Plus, RefreshCw, Search, Upload } from "lucide-react";
+import * as XLSX from "xlsx";
+
+type Stage = string;
+type StageKind = "active" | "won" | "lost";
+type GoalPeriod = "weekly" | "monthly" | "quarterly";
+type Organization = { id: number; name: string; isArchived?: boolean };
+type SalesAgent = { id: number; name: string; email: string };
+type PipelineStage = {
+  id: number;
+  pipelineId: number;
+  name: string;
+  stageKey: string;
+  stageKind: StageKind;
+  position: number;
+  probability: number;
+  rottingDays: number | null;
+  isArchived: boolean;
+};
+type Pipeline = { id: number; name: string; isDefault: boolean; isArchived: boolean; stages: PipelineStage[] };
+type Deal = {
+  id: number;
+  title: string;
+  value: number;
+  currency: string;
+  stage: Stage;
+  stageName: string;
+  stageKind: StageKind;
+  stagePosition: number;
+  stageProbability: number;
+  pipelineId: number;
+  pipelineStageId: number;
+  stageRottingDays: number | null;
+  stageEnteredAt: string;
+  pipeline: { id: number; name: string; isArchived: boolean } | null;
+  organizationId: number;
+  organization: Organization | null;
+  ownerAgentId: number;
+  owner: { id: number; name: string; isArchived: boolean } | null;
+  ownerArchived: boolean;
+  createdBy: { name: string } | null;
+  isArchived: boolean;
+  expectedCloseDate: string | null;
+  lastActivityAt: string | null;
+  nextStepDueAt: string | null;
+};
+type Activity = {
+  id: number;
+  dealId: number | null;
+  organizationId: number;
+  activityType: string;
+  subject: string | null;
+  notes: string | null;
+  nextStep: string | null;
+  nextStepDueAt: string | null;
+  occurredAt: string;
+  organization: Organization | null;
+  salesperson: { name: string } | null;
+};
+type Goal = {
+  id: number;
+  agentId: number;
+  period: GoalPeriod;
+  periodStart: string;
+  periodEnd: string;
+  targetActivities: number;
+  targetDealsCreated: number;
+  targetDealsWon: number;
+  targetValue: number;
+  agent: { name: string; isArchived: boolean } | null;
+  progress: { activities: number; dealsCreated: number; dealsWon: number; valueWon: number };
+};
+type Options = { organizations: Organization[]; contacts: { id: number; name: string; organizationId: number }[]; agents: SalesAgent[] };
+type Overview = {
+  period: GoalPeriod;
+  periodStart: string;
+  periodEnd: string;
+  activeDeals: number;
+  pipelineValue: number;
+  activities: number;
+  overdueFollowUps: number;
+  openPipelineValue: number;
+  wonDeals: number;
+};
+type CalendarActivity = Activity & { deal: { id: number; title: string } | null };
+type SalesReport = {
+  period: GoalPeriod;
+  periodStart: string;
+  periodEnd: string;
+  summary: {
+    dealsCreated: number;
+    dealsWon: number;
+    wonValue: number;
+    wonTransitions: number;
+    lostTransitions: number;
+    winRate: number | null;
+    activities: number;
+    activePipelineValue: number;
+    weightedPipelineValue: number;
+  };
+  stageBreakdown: {
+    pipelineId: number;
+    pipelineName: string;
+    stageId: number;
+    stageName: string;
+    stageKind: StageKind;
+    position: number;
+    probability: number;
+    dealCount: number;
+    value: number;
+    weightedValue: number;
+  }[];
+  activityBreakdown: { activityType: string; total: number }[];
+  agentPerformance: {
+    agentId: number;
+    name: string;
+    isArchived: boolean;
+    activities: number;
+    dealsCreated: number;
+    dealsWon: number;
+    wonValue: number;
+    activePipelineValue: number;
+  }[];
+};
+type DealHistory = {
+  stageHistory: { id: number; fromStage: Stage | null; toStage: Stage; fromStageName?: string | null; toStageName?: string; changedByUserId: string | null; note: string | null; changedAt: string }[];
+  assignmentHistory: { id: number; fromAgentId: number | null; toAgentId: number; changedByUserId: string | null; reason: string | null; changedAt: string }[];
+};
+type Lead = {
+  id: number;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  company: string | null;
+  source: string | null;
+  status: "new" | "contacted" | "qualified" | "disqualified" | "converted";
+  ownerAgentId: number;
+  owner: { id: number; name: string; isArchived: boolean } | null;
+  organization: Organization | null;
+  organizationId: number | null;
+  contact: { id: number; name: string } | null;
+  convertedDealId: number | null;
+  activityCount: number;
+  lastActivityAt: string | null;
+};
+type LeadActivity = {
+  id: number;
+  activityType: string;
+  subject: string | null;
+  notes: string | null;
+  occurredAt: string;
+};
+type DetailField = {
+  id: number;
+  name: string;
+  fieldKey: string;
+  fieldType: "text" | "number" | "date" | "single_select" | "multi_select";
+  options: string[];
+  isRequired: boolean;
+  value: string | number | string[] | null;
+};
+type DealDetail = Deal & {
+  fields: DetailField[];
+  timeline: { id: string; type: "activity" | "stage" | "assignment"; occurredAt: string; subject: string | null; activityType?: string; notes: string | null }[];
+};
+type ImportDealRow = {
+  title: string;
+  organization: string;
+  value: number;
+  expectedCloseDate?: string;
+  ownerAgentId?: number;
+};
+type ImportValidation = { valid: boolean; rowsChecked: number; errors: Array<{ row: number; errors: string[] }> };
+
+const stages: Stage[] = ["new", "contacted", "quoted", "negotiation", "won", "lost"];
+const stageLabels: Record<Stage, string> = {
+  new: "New",
+  contacted: "Contacted",
+  quoted: "Quoted",
+  negotiation: "Negotiation",
+  won: "Won",
+  lost: "Lost",
+};
+const stageLabel = (stage: string) => stageLabels[stage] ?? stage;
+const periodLabels: Record<GoalPeriod, string> = { weekly: "Weekly", monthly: "Monthly", quarterly: "Quarterly" };
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(getApiUrl(path), {
+    ...init,
+    headers: { ...getAuthHeaders(), ...(init?.headers ?? {}), ...(init?.body ? { "Content-Type": "application/json" } : {}) },
+  });
+  const responseText = response.status === 204 ? "" : await response.text();
+  let body: unknown = null;
+  if (responseText) {
+    try {
+      body = JSON.parse(responseText);
+    } catch {
+      const contentType = response.headers.get("content-type") ?? "unknown content type";
+      throw new Error(`SalesDesk API returned a non-JSON response (HTTP ${response.status}, ${contentType}).`);
+    }
+  }
+  if (!response.ok) {
+    const message = body && typeof body === "object" && "error" in body && typeof body.error === "string"
+      ? body.error
+      : `SalesDesk request failed (HTTP ${response.status}).`;
+    throw new Error(message);
+  }
+  return body as T;
+}
+
+function money(value: number) {
+  return new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR", maximumFractionDigits: 0 }).format(value);
+}
+
+function dateLabel(value: string | null | undefined) {
+  if (!value) return "Not set";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("en-ZA", { day: "numeric", month: "short", year: "numeric" });
+}
+
+function getSastDateKey(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Johannesburg",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const part = (type: "year" | "month" | "day") => parts.find((item) => item.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+function getSastMonthKey(date = new Date()) {
+  return getSastDateKey(date).slice(0, 7);
+}
+
+function shiftMonth(monthKey: string, offset: number) {
+  const [year, month] = monthKey.split("-").map(Number);
+  const shifted = new Date(Date.UTC(year, month - 1 + offset, 1));
+  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function getCalendarDateKeys(monthKey: string) {
+  const [year, month] = monthKey.split("-").map(Number);
+  const firstDayOffset = (new Date(Date.UTC(year, month - 1, 1)).getUTCDay() + 6) % 7;
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const cellCount = Math.ceil((firstDayOffset + daysInMonth) / 7) * 7;
+  return Array.from({ length: cellCount }, (_, index) => {
+    const date = new Date(Date.UTC(year, month - 1, index - firstDayOffset + 1));
+    return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
+  });
+}
+
+function dateTimeLabelSast(value: string) {
+  return new Intl.DateTimeFormat("en-ZA", {
+    timeZone: "Africa/Johannesburg",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(value));
+}
+
+function dateTimeLocalToSastIso(value: string) {
+  const date = new Date(`${value}:00+02:00`);
+  if (Number.isNaN(date.getTime())) throw new Error("Enter a valid follow-up date and time.");
+  return date.toISOString();
+}
+
+export default function SalesDesk() {
+  const [location] = useLocation();
+  const queryClient = useQueryClient();
+  const { user } = useSupportUser();
+  const { toast } = useToast();
+  const leadership = user?.role === "admin" || user?.role === "supervisor";
+  const salesperson = Boolean(user?.isSalesperson);
+  const section = location.split("/")[2] || "overview";
+  const [period, setPeriod] = useState<GoalPeriod>("monthly");
+  const [calendarMonth, setCalendarMonth] = useState(getSastMonthKey);
+  const [selectedCalendarDay, setSelectedCalendarDay] = useState(getSastDateKey);
+  const [includeArchived, setIncludeArchived] = useState(false);
+  const [selectedStage, setSelectedStage] = useState("all");
+  const [selectedPipelineId, setSelectedPipelineId] = useState("");
+  const [showClosedDeals, setShowClosedDeals] = useState(false);
+  const [dealSearch, setDealSearch] = useState("");
+  const [selectedDealIds, setSelectedDealIds] = useState<number[]>([]);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importRows, setImportRows] = useState<ImportDealRow[]>([]);
+  const [importValidation, setImportValidation] = useState<ImportValidation | null>(null);
+  const [detailsDeal, setDetailsDeal] = useState<Deal | null>(null);
+  const [detailValues, setDetailValues] = useState<Record<string, string | number | string[] | null>>({});
+  const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
+  const [leadSearch, setLeadSearch] = useState("");
+  const [dealForm, setDealForm] = useState({ organizationId: "", ownerAgentId: "", title: "", value: "0", expectedCloseDate: "" });
+  const [leadForm, setLeadForm] = useState({ name: "", email: "", phone: "", company: "", source: "", ownerAgentId: "" });
+  const [leadActivityForm, setLeadActivityForm] = useState({ activityType: "call", subject: "", notes: "" });
+  const [convertForm, setConvertForm] = useState({ organizationId: "", value: "0", title: "" });
+  const [activityForm, setActivityForm] = useState({
+    organizationId: "",
+    dealId: "",
+    salespersonAgentId: "",
+    activityType: "call",
+    subject: "",
+    notes: "",
+    nextStep: "",
+    nextStepDueAt: "",
+  });
+  const [goalForm, setGoalForm] = useState({
+    agentId: "",
+    targetActivities: "0",
+    targetDealsCreated: "0",
+    targetDealsWon: "0",
+    targetValue: "0",
+  });
+  const [historyDeal, setHistoryDeal] = useState<Deal | null>(null);
+  const [reassigningDeal, setReassigningDeal] = useState<Deal | null>(null);
+  const [reassignForm, setReassignForm] = useState({ ownerAgentId: "", reason: "" });
+
+  const optionsQuery = useQuery({
+    queryKey: ["/api/sales/options"],
+    queryFn: () => request<Options>("/api/sales/options"),
+  });
+  const pipelinesQuery = useQuery({
+    queryKey: ["/api/sales/pipelines"],
+    queryFn: () => request<{ data: Pipeline[] }>("/api/sales/pipelines"),
+  });
+  const overviewQuery = useQuery({
+    queryKey: ["/api/sales/overview", period],
+    queryFn: () => request<Overview>(`/api/sales/overview?period=${period}`),
+  });
+  const dealsQuery = useQuery({
+    queryKey: ["/api/sales/deals", includeArchived],
+    queryFn: () => request<{ data: Deal[] }>(`/api/sales/deals${includeArchived ? "?includeArchived=true" : ""}`),
+  });
+  const leadsQuery = useQuery({
+    queryKey: ["/api/sales/leads", leadSearch],
+    queryFn: () => request<{ data: Lead[] }>(`/api/sales/leads${leadSearch ? `?q=${encodeURIComponent(leadSearch)}` : ""}`),
+  });
+  const activitiesQuery = useQuery({
+    queryKey: ["/api/sales/activities"],
+    queryFn: () => request<{ data: Activity[] }>("/api/sales/activities"),
+  });
+  const goalsQuery = useQuery({
+    queryKey: ["/api/sales/goals", period],
+    queryFn: () => request<{ data: Goal[] }>(`/api/sales/goals?period=${period}`),
+  });
+  const calendarQuery = useQuery({
+    queryKey: ["/api/sales/activities/calendar", calendarMonth],
+    queryFn: () => request<{
+      month: string;
+      periodStart: string;
+      periodEnd: string;
+      truncated: boolean;
+      data: CalendarActivity[];
+    }>(`/api/sales/activities/calendar?month=${calendarMonth}`),
+    enabled: section === "calendar",
+  });
+  const reportsQuery = useQuery({
+    queryKey: ["/api/sales/reports", period],
+    queryFn: () => request<SalesReport>(`/api/sales/reports?period=${period}`),
+    enabled: section === "insights",
+  });
+  const historyQuery = useQuery({
+    queryKey: ["/api/sales/deals/history", historyDeal?.id],
+    queryFn: () => request<DealHistory>(`/api/sales/deals/${historyDeal!.id}/history`),
+    enabled: Boolean(historyDeal),
+  });
+  const leadActivitiesQuery = useQuery({
+    queryKey: ["/api/sales/leads", selectedLead?.id, "activities"],
+    queryFn: () => request<{ data: LeadActivity[] }>(`/api/sales/leads/${selectedLead!.id}/activities`),
+    enabled: Boolean(selectedLead),
+  });
+  const dealDetailQuery = useQuery({
+    queryKey: ["/api/sales/deals", detailsDeal?.id, "detail"],
+    queryFn: () => request<{ data: DealDetail }>(`/api/sales/deals/${detailsDeal!.id}/detail`),
+    enabled: Boolean(detailsDeal),
+  });
+  useEffect(() => {
+    const data = dealDetailQuery.data?.data;
+    if (data) setDetailValues(Object.fromEntries(data.fields.map((field) => [field.fieldKey, field.value])));
+  }, [dealDetailQuery.data]);
+
+  const options = optionsQuery.data;
+  const pipelines = pipelinesQuery.data?.data ?? [];
+  const selectedPipeline = pipelines.find((pipeline) => String(pipeline.id) === selectedPipelineId)
+    ?? pipelines.find((pipeline) => pipeline.isDefault)
+    ?? pipelines[0];
+  const pipelineStages = selectedPipeline?.stages.filter((stage) => !stage.isArchived) ?? [];
+  const leads = leadsQuery.data?.data ?? [];
+  const deals = dealsQuery.data?.data ?? [];
+  const activities = activitiesQuery.data?.data ?? [];
+  const goals = goalsQuery.data?.data ?? [];
+  const calendarActivities = calendarQuery.data?.data ?? [];
+  const report = reportsQuery.data;
+  const calendarEventsByDate = new Map<string, CalendarActivity[]>();
+  for (const activity of calendarActivities) {
+    if (!activity.nextStepDueAt) continue;
+    const dateKey = getSastDateKey(new Date(activity.nextStepDueAt));
+    calendarEventsByDate.set(dateKey, [...(calendarEventsByDate.get(dateKey) ?? []), activity]);
+  }
+  const calendarDates = getCalendarDateKeys(calendarMonth);
+  const selectedCalendarActivities = calendarEventsByDate.get(selectedCalendarDay) ?? [];
+  const dealListRows = deals.filter((deal) =>
+    !dealSearch || `${deal.title} ${deal.organization?.name ?? ""}`.toLowerCase().includes(dealSearch.toLowerCase()),
+  );
+  const visibleDeals = useMemo(
+    () => deals.filter((deal) =>
+      (!selectedPipeline || deal.pipelineId === selectedPipeline.id)
+      && (selectedStage === "all" || String(deal.pipelineStageId) === selectedStage)
+      && (!dealSearch || `${deal.title} ${deal.organization?.name ?? ""}`.toLowerCase().includes(dealSearch.toLowerCase())),
+    ),
+    [deals, selectedPipeline, selectedStage, dealSearch],
+  );
+  const openDeals = deals.filter((deal) => !deal.isArchived && deal.stageKind === "active");
+  const selectedActivityDeal = openDeals.find((deal) => deal.id === Number(activityForm.dealId));
+  const activityRequiresFollowUp = Boolean(selectedActivityDeal);
+  const activityFormValid = Boolean(activityForm.organizationId)
+    && (salesperson || Boolean(activityForm.salespersonAgentId))
+    && Boolean(activityForm.nextStep.trim()) === Boolean(activityForm.nextStepDueAt)
+    && (!activityRequiresFollowUp || Boolean(activityForm.nextStep.trim()));
+  const isBusy = [optionsQuery, pipelinesQuery, overviewQuery, dealsQuery, leadsQuery, activitiesQuery, goalsQuery, calendarQuery, reportsQuery].some((query) => query.isLoading);
+  const queryError = [
+    optionsQuery.error,
+    pipelinesQuery.error,
+    overviewQuery.error,
+    dealsQuery.error,
+    leadsQuery.error,
+    activitiesQuery.error,
+    goalsQuery.error,
+    calendarQuery.error,
+    reportsQuery.error,
+  ].find((error): error is Error => error instanceof Error);
+
+  const invalidateSales = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["/api/sales"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/sales/deals"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/sales/pipelines"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/sales/leads"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/sales/activities"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/sales/activities/calendar"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/sales/goals"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/sales/overview"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/sales/reports"] }),
+    ]);
+  };
+  const mutation = useMutation({
+    mutationFn: ({ path, method, data }: { path: string; method: string; data?: unknown }) =>
+      request(path, { method, ...(data === undefined ? {} : { body: JSON.stringify(data) }) }),
+    onSuccess: async () => {
+      await invalidateSales();
+      toast({ title: "SalesDesk updated" });
+    },
+    onError: (error) => toast({
+      title: "Could not update SalesDesk",
+      description: error instanceof Error ? error.message : "Try again.",
+      variant: "destructive",
+    }),
+  });
+
+  const createDeal = (event: React.FormEvent) => {
+    event.preventDefault();
+    const startStage = pipelineStages.find((stage) => stage.stageKind === "active");
+    mutation.mutate({
+      path: "/api/sales/deals",
+      method: "POST",
+      data: {
+        organizationId: Number(dealForm.organizationId),
+        ...(dealForm.ownerAgentId ? { ownerAgentId: Number(dealForm.ownerAgentId) } : {}),
+        ...(selectedPipeline ? { pipelineId: selectedPipeline.id } : {}),
+        ...(startStage ? { stageId: startStage.id } : {}),
+        title: dealForm.title.trim(),
+        value: Number(dealForm.value),
+        ...(dealForm.expectedCloseDate ? { expectedCloseDate: dealForm.expectedCloseDate } : {}),
+      },
+    }, {
+      onSuccess: () => setDealForm({ organizationId: "", ownerAgentId: "", title: "", value: "0", expectedCloseDate: "" }),
+    });
+  };
+
+  const createActivity = (event: React.FormEvent) => {
+    event.preventDefault();
+    mutation.mutate({
+      path: "/api/sales/activities",
+      method: "POST",
+      data: {
+        organizationId: Number(activityForm.organizationId),
+        ...(activityForm.dealId ? { dealId: Number(activityForm.dealId) } : {}),
+        ...(!salesperson && activityForm.salespersonAgentId ? { salespersonAgentId: Number(activityForm.salespersonAgentId) } : {}),
+        activityType: activityForm.activityType,
+        subject: activityForm.subject.trim() || null,
+        notes: activityForm.notes.trim() || null,
+        durationMinutes: 0,
+        ...(activityForm.nextStep.trim() && activityForm.nextStepDueAt
+          ? {
+            nextStep: activityForm.nextStep.trim(),
+          nextStepDueAt: dateTimeLocalToSastIso(activityForm.nextStepDueAt),
+          }
+          : {}),
+      },
+    }, {
+      onSuccess: () => setActivityForm({ organizationId: "", dealId: "", salespersonAgentId: "", activityType: "call", subject: "", notes: "", nextStep: "", nextStepDueAt: "" }),
+    });
+  };
+
+  const createLead = (event: React.FormEvent) => {
+    event.preventDefault();
+    mutation.mutate({
+      path: "/api/sales/leads",
+      method: "POST",
+      data: {
+        name: leadForm.name.trim(),
+        ...(leadForm.email.trim() ? { email: leadForm.email.trim() } : {}),
+        ...(leadForm.phone.trim() ? { phone: leadForm.phone.trim() } : {}),
+        ...(leadForm.company.trim() ? { company: leadForm.company.trim() } : {}),
+        ...(leadForm.source.trim() ? { source: leadForm.source.trim() } : {}),
+        ...(!salesperson && leadForm.ownerAgentId ? { ownerAgentId: Number(leadForm.ownerAgentId) } : {}),
+      },
+    }, {
+      onSuccess: () => setLeadForm({ name: "", email: "", phone: "", company: "", source: "", ownerAgentId: "" }),
+    });
+  };
+
+  const logLeadActivity = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!selectedLead) return;
+    mutation.mutate({
+      path: `/api/sales/leads/${selectedLead.id}/activities`,
+      method: "POST",
+      data: {
+        activityType: leadActivityForm.activityType,
+        subject: leadActivityForm.subject.trim() || null,
+        notes: leadActivityForm.notes.trim() || null,
+      },
+    }, {
+      onSuccess: () => setLeadActivityForm({ activityType: "call", subject: "", notes: "" }),
+    });
+  };
+
+  const updateLeadStatus = (lead: Lead, status: Lead["status"]) => {
+    if (status === "converted" || status === lead.status) return;
+    mutation.mutate({ path: `/api/sales/leads/${lead.id}`, method: "PATCH", data: { status } });
+  };
+
+  const convertLead = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!selectedLead || !selectedPipeline) return;
+    const firstStage = selectedPipeline.stages.find((stage) => stage.stageKind === "active" && !stage.isArchived);
+    if (!firstStage) return;
+    mutation.mutate({
+      path: `/api/sales/leads/${selectedLead.id}/convert`,
+      method: "POST",
+      data: {
+        ...(convertForm.organizationId ? { organizationId: Number(convertForm.organizationId) } : {}),
+        ...(!salesperson && selectedLead ? { ownerAgentId: selectedLead.ownerAgentId } : {}),
+        pipelineId: selectedPipeline.id,
+        stageId: firstStage.id,
+        title: convertForm.title.trim() || `${selectedLead.name} opportunity`,
+        value: Number(convertForm.value),
+      },
+    }, {
+      onSuccess: () => {
+        setSelectedLead(null);
+        setConvertForm({ organizationId: "", value: "0", title: "" });
+      },
+    });
+  };
+
+  const createGoal = (event: React.FormEvent) => {
+    event.preventDefault();
+    const bounds = overviewQuery.data;
+    if (!bounds) return;
+    mutation.mutate({
+      path: "/api/sales/goals",
+      method: "POST",
+      data: {
+        ...(goalForm.agentId ? { agentId: Number(goalForm.agentId) } : {}),
+        period,
+        periodStart: bounds.periodStart,
+        periodEnd: bounds.periodEnd,
+        targetActivities: Number(goalForm.targetActivities),
+        targetDealsCreated: Number(goalForm.targetDealsCreated),
+        targetDealsWon: Number(goalForm.targetDealsWon),
+        targetValue: Number(goalForm.targetValue),
+      },
+    });
+  };
+
+  const changeStage = (deal: Deal, stageId: number) => {
+    const target = pipelines.find((pipeline) => pipeline.id === deal.pipelineId)?.stages.find((stage) => stage.id === stageId);
+    if (!target || deal.pipelineStageId === target.id) return;
+    const needsReason = deal.stageKind !== "active"
+      || (target.stageKind === "active" && target.position < deal.stagePosition);
+    const note = needsReason
+      ? window.prompt(`Reason required for ${deal.stageName} → ${target.name}:`, "")
+      : "";
+    if (needsReason && !note?.trim()) return;
+    mutation.mutate({
+      path: `/api/sales/deals/${deal.id}`,
+      method: "PATCH",
+      data: { stageId, ...(note?.trim() ? { note: note.trim() } : {}) },
+    });
+  };
+
+  const createPipeline = () => {
+    const name = window.prompt("Name for the new pipeline:");
+    if (!name?.trim()) return;
+    mutation.mutate({
+      path: "/api/sales/pipelines",
+      method: "POST",
+      data: { name: name.trim() },
+    }, {
+      onSuccess: () => setSelectedStage("all"),
+    });
+  };
+
+  const renamePipeline = () => {
+    if (!selectedPipeline) return;
+    const name = window.prompt("Pipeline name:", selectedPipeline.name);
+    if (!name?.trim() || name.trim() === selectedPipeline.name) return;
+    mutation.mutate({ path: `/api/sales/pipelines/${selectedPipeline.id}`, method: "PATCH", data: { name: name.trim() } });
+  };
+
+  const addPipelineStage = () => {
+    if (!selectedPipeline) return;
+    const name = window.prompt("Name for the new active stage:");
+    if (!name?.trim()) return;
+    mutation.mutate({
+      path: `/api/sales/pipelines/${selectedPipeline.id}/stages`,
+      method: "POST",
+      data: { name: name.trim(), stageKind: "active", probability: 0 },
+    });
+  };
+
+  const movePipelineStage = (stage: PipelineStage, direction: -1 | 1) => {
+    if (!selectedPipeline) return;
+    const activeStages = selectedPipeline.stages.filter((item) => !item.isArchived && item.stageKind === "active");
+    const from = activeStages.findIndex((item) => item.id === stage.id);
+    const to = from + direction;
+    if (from < 0 || to < 0 || to >= activeStages.length) return;
+    [activeStages[from], activeStages[to]] = [activeStages[to], activeStages[from]];
+    const ordered = [...activeStages, ...selectedPipeline.stages.filter((item) => !item.isArchived && item.stageKind !== "active")];
+    mutation.mutate({
+      path: `/api/sales/pipelines/${selectedPipeline.id}/stages/reorder`,
+      method: "PATCH",
+      data: { stageIds: ordered.map((item) => item.id) },
+    });
+  };
+
+  const openDealDetails = (deal: Deal) => {
+    setDetailsDeal(deal);
+    setDetailValues({});
+  };
+
+  const saveDealDetails = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!detailsDeal) return;
+    mutation.mutate({
+      path: `/api/sales/deals/${detailsDeal.id}/custom-fields`,
+      method: "PATCH",
+      data: { values: detailValues },
+    });
+  };
+
+  const addCustomField = () => {
+    const name = window.prompt("Name for the new deal field:");
+    if (!name?.trim()) return;
+    mutation.mutate({
+      path: "/api/sales/custom-fields",
+      method: "POST",
+      data: { name: name.trim(), fieldType: "text", options: [], isRequired: false },
+    });
+  };
+
+  const reassignDeal = (deal: Deal) => {
+    setReassignForm({ ownerAgentId: "", reason: "" });
+    setReassigningDeal(deal);
+  };
+
+  const saveReassignment = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!reassigningDeal || !reassignForm.ownerAgentId || !reassignForm.reason.trim()) return;
+    mutation.mutate({
+      path: `/api/sales/deals/${reassigningDeal.id}/reassign`,
+      method: "PATCH",
+      data: { ownerAgentId: Number(reassignForm.ownerAgentId), reason: reassignForm.reason.trim() },
+    }, {
+      onSuccess: () => {
+        setReassigningDeal(null);
+        setReassignForm({ ownerAgentId: "", reason: "" });
+      },
+    });
+  };
+
+  const archiveDeal = (deal: Deal) => {
+    if (!window.confirm(`Archive “${deal.title}”?`)) return;
+    mutation.mutate({ path: `/api/sales/deals/${deal.id}/archive`, method: "PATCH", data: {} });
+  };
+
+  const exportDeals = () => {
+    const rows = dealListRows.map((deal) => ({
+      title: deal.title,
+      organization: deal.organization?.name ?? "",
+      value: deal.value,
+      stage: deal.stageName,
+      pipeline: deal.pipeline?.name ?? "",
+      owner: deal.owner?.name ?? "",
+      expectedCloseDate: deal.expectedCloseDate ?? "",
+    }));
+    const sheet = XLSX.utils.json_to_sheet(rows);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, sheet, "Deals");
+    XLSX.writeFile(workbook, "salesdesk-deals.xlsx");
+  };
+
+  const downloadImportTemplate = () => {
+    const sheet = XLSX.utils.json_to_sheet([
+      { title: "Example opportunity", organization: "Existing organization name", value: 1000, expectedCloseDate: "2027-01-31", ownerAgentId: "" },
+    ]);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, sheet, "Deals");
+    XLSX.writeFile(workbook, "salesdesk-deal-import-template.xlsx");
+  };
+
+  const readImportFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const workbook = XLSX.read(await file.arrayBuffer(), { cellDates: true });
+      const firstSheetName = workbook.SheetNames[0];
+      if (!firstSheetName) throw new Error("The selected workbook has no sheets.");
+      const sourceRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(workbook.Sheets[firstSheetName], { defval: "" });
+      const normalizedRows = sourceRows.map((source) => {
+        const values = Object.fromEntries(Object.entries(source).map(([key, value]) => [key.trim().toLowerCase(), value]));
+        const title = String(values.title ?? "").trim();
+        const organization = String(values.organization ?? values.company ?? "").trim();
+        const rawValue = values.value === "" ? 0 : Number(values.value);
+        const rawDate = values.expectedclosedate;
+        const expectedCloseDate = rawDate instanceof Date
+          ? rawDate.toISOString().slice(0, 10)
+          : rawDate
+            ? String(rawDate).trim()
+            : undefined;
+        const rawOwner = values.owneragentid;
+        const ownerAgentId = rawOwner === "" || rawOwner === undefined ? undefined : Number(rawOwner);
+        return {
+          title,
+          organization,
+          value: rawValue,
+          ...(expectedCloseDate ? { expectedCloseDate } : {}),
+          ...(ownerAgentId === undefined ? {} : { ownerAgentId }),
+        };
+      });
+      if (!normalizedRows.length) throw new Error("The selected workbook contains no deal rows.");
+      setImportRows(normalizedRows);
+      setImportValidation(null);
+    } catch (error) {
+      toast({
+        title: "Could not read the import file",
+        description: error instanceof Error ? error.message : "Choose a valid Excel or CSV file.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const validateImport = async () => {
+    if (!selectedPipeline || !pipelineStages.find((stage) => stage.stageKind === "active")) return;
+    try {
+      const result = await request<ImportValidation>("/api/sales/deals/import", {
+        method: "POST",
+        body: JSON.stringify({
+          dryRun: true,
+          pipelineId: selectedPipeline.id,
+          stageId: pipelineStages.find((stage) => stage.stageKind === "active")?.id,
+          rows: importRows,
+        }),
+      });
+      setImportValidation(result);
+    } catch (error) {
+      toast({ title: "Import validation failed", description: error instanceof Error ? error.message : "Try again.", variant: "destructive" });
+    }
+  };
+
+  const runImport = async () => {
+    if (!selectedPipeline || !importValidation?.valid) return;
+    try {
+      const result = await request<{ imported: number }>("/api/sales/deals/import", {
+        method: "POST",
+        body: JSON.stringify({
+          dryRun: false,
+          pipelineId: selectedPipeline.id,
+          stageId: pipelineStages.find((stage) => stage.stageKind === "active")?.id,
+          rows: importRows,
+        }),
+      });
+      await invalidateSales();
+      toast({ title: `${result.imported} deals imported` });
+      setImportOpen(false);
+      setImportRows([]);
+      setImportValidation(null);
+    } catch (error) {
+      toast({ title: "Could not import deals", description: error instanceof Error ? error.message : "Try again.", variant: "destructive" });
+    }
+  };
+
+  const bulkArchiveDeals = () => {
+    if (!selectedDealIds.length || !window.confirm(`Archive ${selectedDealIds.length} selected deal(s)?`)) return;
+    mutation.mutate({
+      path: "/api/sales/deals/bulk/archive",
+      method: "POST",
+      data: { ids: selectedDealIds },
+    }, {
+      onSuccess: () => setSelectedDealIds([]),
+    });
+  };
+
+  const refresh = () => void invalidateSales();
+  const pageTitles: Record<string, string> = {
+    overview: "Sales overview",
+    pipeline: "Deal pipeline",
+    leads: "Leads inbox",
+    deals: "Deals list",
+    activities: "Sales activities",
+    calendar: "Follow-up calendar",
+    goals: "Sales goals",
+    insights: "Sales insights",
+    mobile: "Mobile SalesDesk",
+    rules: "SalesDesk rules",
+  };
+  const title = pageTitles[section] ?? pageTitles.overview;
+  const activeReportStages = report?.stageBreakdown.filter((stage) => stage.stageKind === "active") ?? [];
+  const maxReportStageDeals = Math.max(1, ...activeReportStages.map((stage) => stage.dealCount));
+  const maxActivityCount = Math.max(1, ...(report?.activityBreakdown.map((activity) => activity.total) ?? []));
+  const calendarMonthLabel = new Intl.DateTimeFormat("en-ZA", {
+    month: "long",
+    year: "numeric",
+    timeZone: "Africa/Johannesburg",
+  }).format(new Date(`${calendarMonth}-01T12:00:00+02:00`));
+  const selectedCalendarDayLabel = new Intl.DateTimeFormat("en-ZA", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "Africa/Johannesburg",
+  }).format(new Date(`${selectedCalendarDay}T12:00:00+02:00`));
+
+  return (
+    <AppLayout>
+      <div className="min-h-full space-y-6 p-4 sm:p-6 lg:p-8">
+        <header className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900">
+              SalesDesk CRM
+            </div>
+            <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{title}</h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {overviewQuery.data
+                ? `${periodLabels[period]} · ${dateLabel(overviewQuery.data.periodStart)} – ${dateLabel(overviewQuery.data.periodEnd)} · SAST`
+                : "Sales activity, deals and targets"}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Select value={period} onValueChange={(value) => setPeriod(value as GoalPeriod)}>
+              <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {Object.entries(periodLabels).map(([key, label]) => <SelectItem key={key} value={key}>{label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <Button type="button" variant="outline" size="icon" onClick={refresh} aria-label="Refresh SalesDesk">
+              <RefreshCw className="h-4 w-4" />
+            </Button>
+          </div>
+        </header>
+
+        <nav className="flex gap-2 overflow-x-auto border-b pb-3" aria-label="SalesDesk pages">
+          {Object.entries(pageTitles).map(([key, label]) => (
+            <Link
+              key={key}
+              href={`/sales/${key}`}
+              className={`shrink-0 rounded-md px-3 py-2 text-sm font-medium ${section === key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+            >
+              {label.replace("Sales ", "")}
+            </Link>
+          ))}
+        </nav>
+
+        {isBusy ? <p className="py-12 text-center text-sm text-muted-foreground">Loading SalesDesk…</p> : null}
+        {queryError && (
+          <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive">
+            {queryError.message}
+          </div>
+        )}
+
+        {section === "overview" && overviewQuery.data && (
+          <div className="space-y-6">
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <Metric title="Active deals" value={overviewQuery.data.activeDeals} />
+              <Metric title="Pipeline value" value={money(overviewQuery.data.pipelineValue)} />
+              <Metric title="Activities this period" value={overviewQuery.data.activities} />
+              <Metric title="Overdue follow-ups" value={overviewQuery.data.overdueFollowUps} danger={overviewQuery.data.overdueFollowUps > 0} />
+            </div>
+            <div className="grid gap-6 xl:grid-cols-2">
+              <Card>
+                <CardHeader><CardTitle>Recent deals</CardTitle></CardHeader>
+                <CardContent className="space-y-3">
+                  {deals.slice(0, 5).map((deal) => <DealSummary key={deal.id} deal={deal} />)}
+                  {!deals.length && <Empty>No deals yet. Create one from the pipeline.</Empty>}
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader><CardTitle>Upcoming follow-ups</CardTitle></CardHeader>
+                <CardContent className="space-y-3">
+                  {activities.filter((activity) => activity.nextStepDueAt).slice(0, 6).map((activity) => (
+                    <div className="flex items-start justify-between gap-3 border-b pb-3 last:border-0" key={activity.id}>
+                      <div><p className="font-medium">{activity.nextStep}</p><p className="text-sm text-muted-foreground">{activity.organization?.name ?? "Organization"}</p></div>
+                      <Badge variant={new Date(activity.nextStepDueAt!).getTime() < Date.now() ? "destructive" : "secondary"}>{dateLabel(activity.nextStepDueAt)}</Badge>
+                    </div>
+                  ))}
+                  {!activities.some((activity) => activity.nextStepDueAt) && <Empty>No follow-ups recorded.</Empty>}
+                </CardContent>
+              </Card>
+            </div>
+          </div>
+        )}
+
+        {section === "pipeline" && (
+          <div className="space-y-5">
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Card><CardContent className="pt-6"><p className="text-sm text-muted-foreground">Open opportunities</p><p className="mt-1 text-2xl font-bold">{openDeals.length}</p></CardContent></Card>
+              <Card><CardContent className="pt-6"><p className="text-sm text-muted-foreground">Open value</p><p className="mt-1 text-2xl font-bold">{money(openDeals.reduce((total, deal) => total + deal.value, 0))}</p></CardContent></Card>
+              <Card><CardContent className="pt-6"><p className="text-sm text-muted-foreground">Won this period</p><p className="mt-1 text-2xl font-bold">{overviewQuery.data?.wonDeals ?? 0}</p></CardContent></Card>
+            </div>
+            <Card>
+              <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <CardTitle>Pipeline</CardTitle>
+                  <Select value={selectedPipeline ? String(selectedPipeline.id) : ""} onValueChange={(value) => { setSelectedPipelineId(value); setSelectedStage("all"); }}>
+                    <SelectTrigger className="w-48"><SelectValue placeholder="Choose pipeline" /></SelectTrigger>
+                    <SelectContent>{pipelines.filter((pipeline) => !pipeline.isArchived).map((pipeline) => <SelectItem key={pipeline.id} value={String(pipeline.id)}>{pipeline.name}</SelectItem>)}</SelectContent>
+                  </Select>
+                  <Input className="w-48" placeholder="Search deals" value={dealSearch} onChange={(event) => setDealSearch(event.target.value)} />
+                  <Select value={selectedStage} onValueChange={setSelectedStage}>
+                    <SelectTrigger className="w-44"><SelectValue placeholder="All stages" /></SelectTrigger>
+                    <SelectContent><SelectItem value="all">All stages</SelectItem>{pipelineStages.map((stage) => <SelectItem key={stage.id} value={String(stage.id)}>{stage.name}</SelectItem>)}</SelectContent>
+                  </Select>
+                  <Button variant="outline" size="sm" onClick={() => setShowClosedDeals((value) => !value)}>{showClosedDeals ? "Hide won/lost" : "Show won/lost"}</Button>
+                  {leadership && <Button variant="outline" size="sm" onClick={() => setIncludeArchived((current) => !current)}>{includeArchived ? "Hide archived" : "Show archived"}</Button>}
+                  {user?.role === "admin" && <Button variant="outline" size="sm" onClick={createPipeline}>New pipeline</Button>}
+                  {user?.role === "admin" && selectedPipeline && <Button variant="outline" size="sm" onClick={renamePipeline}>Rename</Button>}
+                  {user?.role === "admin" && selectedPipeline && <Button variant="outline" size="sm" onClick={addPipelineStage}>Add stage</Button>}
+                </div>
+              </CardHeader>
+              <CardContent>
+                {user?.role === "admin" && selectedPipeline && (
+                  <div className="mb-4 flex flex-wrap gap-2 rounded-md border p-3">
+                    <span className="mr-2 self-center text-sm font-medium">Manage stages:</span>
+                    {pipelineStages.filter((stage) => stage.stageKind === "active").map((stage, index, activeStages) => (
+                      <div key={stage.id} className="flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-sm">
+                        <button type="button" className="font-medium hover:underline" onClick={() => {
+                          const name = window.prompt("Stage name:", stage.name);
+                          if (name?.trim()) mutation.mutate({ path: `/api/sales/pipelines/${selectedPipeline.id}/stages/${stage.id}`, method: "PATCH", data: { name: name.trim() } });
+                        }}>{stage.name} · {stage.probability}%</button>
+                        <Button type="button" variant="ghost" size="sm" disabled={index === 0} onClick={() => movePipelineStage(stage, -1)} aria-label={`Move ${stage.name} earlier`}>↑</Button>
+                        <Button type="button" variant="ghost" size="sm" disabled={index === activeStages.length - 1} onClick={() => movePipelineStage(stage, 1)} aria-label={`Move ${stage.name} later`}>↓</Button>
+                        <Button type="button" variant="ghost" size="sm" onClick={() => {
+                          const probability = window.prompt("Stage probability (0–100):", String(stage.probability));
+                          if (probability !== null && Number.isInteger(Number(probability)) && Number(probability) >= 0 && Number(probability) <= 100) {
+                            mutation.mutate({ path: `/api/sales/pipelines/${selectedPipeline.id}/stages/${stage.id}`, method: "PATCH", data: { probability: Number(probability) } });
+                          }
+                        }}>%</Button>
+                        <Button type="button" variant="ghost" size="sm" onClick={() => {
+                          if (window.confirm(`Archive the unused stage “${stage.name}”?`)) mutation.mutate({ path: `/api/sales/pipelines/${selectedPipeline.id}/stages/${stage.id}/archive`, method: "PATCH", data: {} });
+                        }}>Archive</Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="flex gap-4 overflow-x-auto pb-2">
+                  {pipelineStages.filter((stage) => showClosedDeals || stage.stageKind === "active").map((stage) => {
+                    const stageDeals = visibleDeals.filter((deal) =>
+                      deal.pipelineStageId === stage.id && (showClosedDeals || deal.stageKind === "active"),
+                    );
+                    return (
+                      <section
+                        key={stage.id}
+                        className="w-72 shrink-0 rounded-lg border bg-muted/30 p-3"
+                        onDragOver={(event) => event.preventDefault()}
+                        onDrop={(event) => {
+                          event.preventDefault();
+                          const dealId = Number(event.dataTransfer.getData("text/plain"));
+                          const deal = visibleDeals.find((item) => item.id === dealId);
+                          if (deal) changeStage(deal, stage.id);
+                        }}
+                      >
+                        <header className="mb-3 flex items-start justify-between gap-2">
+                          <div><h2 className="font-semibold">{stage.name}</h2><p className="text-xs text-muted-foreground">{stageDeals.length} deals · {stage.probability}% probability</p></div>
+                          <span className="text-sm font-semibold">{money(stageDeals.reduce((sum, deal) => sum + deal.value, 0))}</span>
+                        </header>
+                        <div className="min-h-24 space-y-3">
+                          {stageDeals.map((deal) => (
+                            <Card key={deal.id} draggable={!deal.isArchived && !deal.ownerArchived} onDragStart={(event) => event.dataTransfer.setData("text/plain", String(deal.id))} className="cursor-grab border-muted-foreground/20 active:cursor-grabbing">
+                              <CardContent className="space-y-2 p-3 text-sm">
+                                <div className="flex items-start justify-between gap-2"><button type="button" className="text-left font-semibold hover:underline" onClick={() => openDealDetails(deal)}>{deal.title}</button><Badge variant={deal.isArchived ? "secondary" : deal.stageKind === "won" ? "default" : deal.stageKind === "lost" ? "destructive" : "outline"}>{deal.isArchived ? "Archived" : deal.stageName}</Badge></div>
+                                <p className="text-base font-semibold">{money(deal.value)}</p>
+                                <p className="text-muted-foreground">{deal.organization?.name ?? "Organization"} · {deal.owner?.name ?? "Unknown owner"}</p>
+                                {deal.stageRottingDays !== null && Date.now() - new Date(deal.stageEnteredAt).getTime() > deal.stageRottingDays * 86400000 && <Badge variant="destructive">Needs attention</Badge>}
+                                <div className="flex flex-wrap gap-1 border-t pt-2">
+                                  <Button variant="ghost" size="sm" onClick={() => setHistoryDeal(deal)}>History</Button>
+                                  {leadership && <Button variant="ghost" size="sm" onClick={() => reassignDeal(deal)}>Reassign</Button>}
+                                  {!deal.isArchived && !deal.ownerArchived && (
+                                    <Select value={String(deal.pipelineStageId)} onValueChange={(value) => changeStage(deal, Number(value))}>
+                                      <SelectTrigger className="h-8 min-w-32 flex-1"><SelectValue /></SelectTrigger>
+                                      <SelectContent>{pipelines.find((pipeline) => pipeline.id === deal.pipelineId)?.stages.filter((item) => !item.isArchived).map((item) => <SelectItem key={item.id} value={String(item.id)}>{item.name}</SelectItem>)}</SelectContent>
+                                    </Select>
+                                  )}
+                                  {leadership && !deal.isArchived && <Button variant="ghost" size="sm" onClick={() => archiveDeal(deal)}>Archive</Button>}
+                                </div>
+                              </CardContent>
+                            </Card>
+                          ))}
+                          {!stageDeals.length && <p className="py-5 text-center text-xs text-muted-foreground">Drop a deal here</p>}
+                        </div>
+                      </section>
+                    );
+                  })}
+                  {!selectedPipeline && <Empty>Create or select a pipeline to get started.</Empty>}
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader><CardTitle><span className="inline-flex items-center gap-2"><Plus className="h-4 w-4" /> Create a deal</span></CardTitle></CardHeader>
+              <CardContent>
+                <form className="grid gap-4 md:grid-cols-2 xl:grid-cols-5" onSubmit={createDeal}>
+                  <div className="space-y-2 xl:col-span-2"><Label>Deal title</Label><Input required value={dealForm.title} onChange={(event) => setDealForm({ ...dealForm, title: event.target.value })} /></div>
+                  <div className="space-y-2"><Label>Customer</Label><Select value={dealForm.organizationId} onValueChange={(value) => setDealForm({ ...dealForm, organizationId: value })}><SelectTrigger><SelectValue placeholder="Choose" /></SelectTrigger><SelectContent>{options?.organizations.map((org) => <SelectItem key={org.id} value={String(org.id)}>{org.name}</SelectItem>)}</SelectContent></Select></div>
+                  {!salesperson && <div className="space-y-2"><Label>Owner</Label><Select value={dealForm.ownerAgentId} onValueChange={(value) => setDealForm({ ...dealForm, ownerAgentId: value })}><SelectTrigger><SelectValue placeholder="Required if not a salesperson" /></SelectTrigger><SelectContent>{options?.agents.map((agent) => <SelectItem key={agent.id} value={String(agent.id)}>{agent.name}</SelectItem>)}</SelectContent></Select></div>}
+                  <div className="space-y-2"><Label>Value (ZAR)</Label><Input type="number" min="0" step="0.01" value={dealForm.value} onChange={(event) => setDealForm({ ...dealForm, value: event.target.value })} /></div>
+                  <div className="space-y-2"><Label>Expected close</Label><Input type="date" value={dealForm.expectedCloseDate} onChange={(event) => setDealForm({ ...dealForm, expectedCloseDate: event.target.value })} /></div>
+                  <div className="flex items-end"><Button type="submit" disabled={mutation.isPending || !dealForm.organizationId || (!salesperson && !dealForm.ownerAgentId)}><Plus className="mr-2 h-4 w-4" /> Create deal</Button></div>
+                </form>
+              </CardContent>
+            </Card>
+          </div>
+        )}
+
+        {section === "leads" && (
+          <div className="space-y-6">
+            <Card>
+              <CardHeader><CardTitle>Create a lead</CardTitle><p className="text-sm text-muted-foreground">Capture a prospect and its activity history before creating a deal.</p></CardHeader>
+              <CardContent>
+                <form className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" onSubmit={createLead}>
+                  <div className="space-y-2"><Label>Name</Label><Input required value={leadForm.name} onChange={(event) => setLeadForm({ ...leadForm, name: event.target.value })} /></div>
+                  <div className="space-y-2"><Label>Email</Label><Input type="email" value={leadForm.email} onChange={(event) => setLeadForm({ ...leadForm, email: event.target.value })} /></div>
+                  <div className="space-y-2"><Label>Phone</Label><Input value={leadForm.phone} onChange={(event) => setLeadForm({ ...leadForm, phone: event.target.value })} /></div>
+                  <div className="space-y-2"><Label>Company</Label><Input value={leadForm.company} onChange={(event) => setLeadForm({ ...leadForm, company: event.target.value })} /></div>
+                  <div className="space-y-2"><Label>Source</Label><Input value={leadForm.source} onChange={(event) => setLeadForm({ ...leadForm, source: event.target.value })} /></div>
+                  {!salesperson && <div className="space-y-2"><Label>Owner</Label><Select value={leadForm.ownerAgentId} onValueChange={(value) => setLeadForm({ ...leadForm, ownerAgentId: value })}><SelectTrigger><SelectValue placeholder="Choose active salesperson" /></SelectTrigger><SelectContent>{options?.agents.map((agent) => <SelectItem key={agent.id} value={String(agent.id)}>{agent.name}</SelectItem>)}</SelectContent></Select></div>}
+                  <div className="flex items-end"><Button type="submit" disabled={mutation.isPending || (!salesperson && !leadForm.ownerAgentId)}><Plus className="mr-2 h-4 w-4" /> Add lead</Button></div>
+                </form>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3"><CardTitle>Lead inbox</CardTitle><div className="relative"><Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" /><Input className="pl-8" placeholder="Search leads" value={leadSearch} onChange={(event) => setLeadSearch(event.target.value)} /></div></CardHeader>
+              <CardContent className="space-y-3">
+                {leads.map((lead) => (
+                  <div key={lead.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
+                    <div className="min-w-52 flex-1"><button type="button" className="font-semibold hover:underline" onClick={() => setSelectedLead(lead)}>{lead.name}</button><p className="text-sm text-muted-foreground">{lead.company || lead.organization?.name || "No company"} · {lead.email || "No email"} · {lead.owner?.name || "Unknown owner"}</p><p className="text-xs text-muted-foreground">{lead.activityCount} interactions{lead.lastActivityAt ? ` · Last ${dateLabel(lead.lastActivityAt)}` : ""}</p></div>
+                    <Select value={lead.status} onValueChange={(value) => updateLeadStatus(lead, value as Lead["status"])} disabled={lead.status === "converted"}>
+                      <SelectTrigger className="w-40"><SelectValue /></SelectTrigger><SelectContent>{["new", "contacted", "qualified", "disqualified", "converted"].map((status) => <SelectItem key={status} value={status}>{status}</SelectItem>)}</SelectContent>
+                    </Select>
+                    <Button type="button" variant="outline" onClick={() => { setSelectedLead(lead); setConvertForm({ organizationId: lead.organizationId ? String(lead.organizationId) : "", value: "0", title: `${lead.name} opportunity` }); }}>Open lead</Button>
+                  </div>
+                ))}
+                {!leads.length && <Empty>No leads yet.</Empty>}
+              </CardContent>
+            </Card>
+          </div>
+        )}
+
+        {section === "deals" && (
+          <Card>
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+              <CardTitle>Deals</CardTitle>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input placeholder="Search title or organization" value={dealSearch} onChange={(event) => setDealSearch(event.target.value)} />
+                <Button type="button" variant="outline" size="sm" onClick={exportDeals}><Download className="mr-2 h-4 w-4" /> Export</Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => { setImportOpen(true); setImportRows([]); setImportValidation(null); }}><Upload className="mr-2 h-4 w-4" /> Import</Button>
+                <Button type="button" variant="destructive" size="sm" disabled={!selectedDealIds.length || mutation.isPending} onClick={bulkArchiveDeals}>Archive selected ({selectedDealIds.length})</Button>
+              </div>
+            </CardHeader>
+            <CardContent className="overflow-x-auto">
+              <table className="w-full min-w-[760px] text-left text-sm">
+                <thead>
+                  <tr className="border-b text-muted-foreground">
+                    <th className="p-2"><input type="checkbox" aria-label="Select all visible deals" checked={dealListRows.length > 0 && dealListRows.every((deal) => selectedDealIds.includes(deal.id))} onChange={(event) => setSelectedDealIds(event.target.checked ? dealListRows.map((deal) => deal.id) : [])} /></th>
+                    <th className="p-2">Deal</th><th className="p-2">Organization</th><th className="p-2">Pipeline / stage</th><th className="p-2">Value</th><th className="p-2">Owner</th><th className="p-2">Expected close</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dealListRows.map((deal) => (
+                    <tr key={deal.id} className="border-b last:border-0">
+                      <td className="p-2"><input type="checkbox" aria-label={`Select ${deal.title}`} checked={selectedDealIds.includes(deal.id)} onChange={(event) => setSelectedDealIds((current) => event.target.checked ? [...new Set([...current, deal.id])] : current.filter((id) => id !== deal.id))} /></td>
+                      <td className="p-2"><button type="button" className="font-medium hover:underline" onClick={() => openDealDetails(deal)}>{deal.title}</button>{deal.isArchived && <Badge className="ml-2" variant="secondary">Archived</Badge>}</td>
+                      <td className="p-2">{deal.organization?.name ?? "—"}</td><td className="p-2">{deal.pipeline?.name ?? "—"} · {deal.stageName}</td><td className="p-2">{money(deal.value)}</td><td className="p-2">{deal.owner?.name ?? "—"}</td><td className="p-2">{dateLabel(deal.expectedCloseDate)}</td>
+                    </tr>
+                  ))}
+                  {!dealListRows.length && <tr><td colSpan={7}><Empty>No deals match this search.</Empty></td></tr>}
+                </tbody>
+              </table>
+            </CardContent>
+          </Card>
+        )}
+
+        {section === "activities" && (
+          <div className="grid gap-6 xl:grid-cols-[minmax(0,1.3fr)_minmax(320px,0.7fr)]">
+            <Card>
+              <CardHeader><CardTitle>Activity timeline</CardTitle></CardHeader>
+              <CardContent className="space-y-4">
+                {activities.map((activity) => (
+                  <div key={activity.id} className="border-l-2 border-primary/30 pl-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-semibold capitalize">{activity.subject || activity.activityType.replace("_", " ")}</p><span className="text-xs text-muted-foreground">{dateLabel(activity.occurredAt)}</span></div>
+                    <p className="text-sm text-muted-foreground">{activity.organization?.name ?? "Organization"}{activity.salesperson?.name ? ` · ${activity.salesperson.name}` : ""}</p>
+                    {activity.notes && <p className="mt-2 text-sm">{activity.notes}</p>}
+                    {activity.nextStep && <p className="mt-2 text-sm"><strong>Next:</strong> {activity.nextStep} · due {dateLabel(activity.nextStepDueAt)}</p>}
+                  </div>
+                ))}
+                {!activities.length && <Empty>No activities recorded yet.</Empty>}
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader><CardTitle>Log an activity</CardTitle></CardHeader>
+              <CardContent>
+                <form className="space-y-4" onSubmit={createActivity}>
+                  <div className="space-y-2"><Label>Customer</Label><Select value={activityForm.organizationId} onValueChange={(value) => setActivityForm({ ...activityForm, organizationId: value, dealId: "" })}><SelectTrigger><SelectValue placeholder="Choose organization" /></SelectTrigger><SelectContent>{options?.organizations.map((org) => <SelectItem key={org.id} value={String(org.id)}>{org.name}</SelectItem>)}</SelectContent></Select></div>
+                  <div className="space-y-2"><Label>Related deal (optional)</Label><Select value={activityForm.dealId || "none"} onValueChange={(value) => {
+                    const selected = openDeals.find((deal) => deal.id === Number(value));
+                    setActivityForm({ ...activityForm, dealId: value === "none" ? "" : value, ...(selected ? { organizationId: String(selected.organizationId) } : {}) });
+                  }}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">No deal</SelectItem>{openDeals.filter((deal) => !activityForm.organizationId || deal.organizationId === Number(activityForm.organizationId)).map((deal) => <SelectItem key={deal.id} value={String(deal.id)}>{deal.title}</SelectItem>)}</SelectContent></Select></div>
+                  {!salesperson && <div className="space-y-2"><Label>Salesperson</Label><Select value={activityForm.salespersonAgentId} onValueChange={(value) => setActivityForm({ ...activityForm, salespersonAgentId: value })}><SelectTrigger><SelectValue placeholder="Choose salesperson" /></SelectTrigger><SelectContent>{options?.agents.map((agent) => <SelectItem key={agent.id} value={String(agent.id)}>{agent.name}</SelectItem>)}</SelectContent></Select></div>}
+                  <div className="space-y-2"><Label>Type</Label><Select value={activityForm.activityType} onValueChange={(value) => setActivityForm({ ...activityForm, activityType: value })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{["call", "meeting", "email", "whatsapp", "site_visit", "follow_up", "quote_sent"].map((item) => <SelectItem key={item} value={item}>{item.replace("_", " ")}</SelectItem>)}</SelectContent></Select></div>
+                  <div className="space-y-2"><Label>Subject</Label><Input value={activityForm.subject} onChange={(event) => setActivityForm({ ...activityForm, subject: event.target.value })} /></div>
+                  <div className="space-y-2"><Label>Notes</Label><Textarea value={activityForm.notes} onChange={(event) => setActivityForm({ ...activityForm, notes: event.target.value })} rows={3} /></div>
+                  <div className="space-y-2"><Label>Next step</Label><Input value={activityForm.nextStep} onChange={(event) => setActivityForm({ ...activityForm, nextStep: event.target.value })} /></div>
+                  <div className="space-y-2"><Label>Next step due (SAST)</Label><Input type="datetime-local" value={activityForm.nextStepDueAt} onChange={(event) => setActivityForm({ ...activityForm, nextStepDueAt: event.target.value })} /></div>
+                  <Button type="submit" disabled={mutation.isPending || !activityFormValid}>Save activity</Button>
+                </form>
+              </CardContent>
+            </Card>
+          </div>
+        )}
+
+        {section === "calendar" && (
+          <div className="space-y-6">
+            <Card>
+              <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+                <div>
+                  <CardTitle>{calendarMonthLabel}</CardTitle>
+                  <p className="mt-1 text-sm text-muted-foreground">Follow-up due dates use South African time.</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button type="button" variant="outline" onClick={() => {
+                    const month = shiftMonth(calendarMonth, -1);
+                    setCalendarMonth(month);
+                    setSelectedCalendarDay(`${month}-01`);
+                  }}>Previous</Button>
+                  <Button type="button" variant="outline" onClick={() => {
+                    setCalendarMonth(getSastMonthKey());
+                    setSelectedCalendarDay(getSastDateKey());
+                  }}>Today</Button>
+                  <Button type="button" variant="outline" onClick={() => {
+                    const month = shiftMonth(calendarMonth, 1);
+                    setCalendarMonth(month);
+                    setSelectedCalendarDay(`${month}-01`);
+                  }}>Next</Button>
+                  <Link href="/sales/activities" className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground">Log activity</Link>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="grid grid-cols-7 gap-1 text-center text-xs font-medium text-muted-foreground">
+                  {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day) => <div key={day} className="py-2">{day}</div>)}
+                </div>
+                <div className="grid grid-cols-7 gap-1" role="grid" aria-label={`${calendarMonthLabel} follow-up calendar`}>
+                  {calendarDates.map((date) => {
+                    const events = calendarEventsByDate.get(date) ?? [];
+                    const isCurrentMonth = date.startsWith(calendarMonth);
+                    const isSelected = date === selectedCalendarDay;
+                    return (
+                      <button
+                        key={date}
+                        type="button"
+                        role="gridcell"
+                        aria-label={`${date}, ${events.length} follow-up${events.length === 1 ? "" : "s"}`}
+                        aria-pressed={isSelected}
+                        onClick={() => setSelectedCalendarDay(date)}
+                        className={`min-h-20 rounded-md border p-1.5 text-left transition-colors sm:min-h-24 sm:p-2 ${
+                          isSelected ? "border-primary ring-2 ring-primary/30" : "hover:bg-muted"
+                        } ${isCurrentMonth ? "bg-card" : "bg-muted/40 text-muted-foreground"}`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-semibold">{Number(date.slice(-2))}</span>
+                          {events.length > 0 && <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">{events.length}</Badge>}
+                        </div>
+                        <div className="mt-1 hidden space-y-1 sm:block">
+                          {events.slice(0, 2).map((activity) => (
+                            <p key={activity.id} className="truncate rounded bg-primary/10 px-1 py-0.5 text-[10px] text-foreground">
+                              {activity.nextStep}
+                            </p>
+                          ))}
+                          {events.length > 2 && <p className="text-[10px] text-muted-foreground">+{events.length - 2} more</p>}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                {calendarQuery.data?.truncated && (
+                  <p role="status" className="text-sm text-amber-700">This month has more than 500 follow-ups; narrow the salesperson filter to see a complete calendar.</p>
+                )}
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader>
+                <CardTitle>{selectedCalendarDayLabel}</CardTitle>
+                <p className="text-sm text-muted-foreground">{selectedCalendarActivities.length} scheduled follow-up{selectedCalendarActivities.length === 1 ? "" : "s"}</p>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {selectedCalendarActivities.map((activity) => {
+                  const isOverdue = new Date(activity.nextStepDueAt!).getTime() < Date.now();
+                  return (
+                    <div key={activity.id} className="flex flex-wrap items-start justify-between gap-3 rounded-md border p-3">
+                      <div className="min-w-0">
+                        <p className="font-medium">{activity.nextStep}</p>
+                        <p className="mt-1 text-sm text-muted-foreground">
+                          {activity.organization?.name ?? "Organization"}
+                          {activity.deal ? ` · ${activity.deal.title}` : ""}
+                          {activity.salesperson?.name ? ` · ${activity.salesperson.name}` : ""}
+                        </p>
+                        <p className="mt-1 text-xs text-muted-foreground">{dateTimeLabelSast(activity.nextStepDueAt!)}</p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Badge variant={isOverdue ? "destructive" : "secondary"}>{isOverdue ? "Overdue" : "Upcoming"}</Badge>
+                        {activity.deal && (
+                          <Button type="button" variant="outline" size="sm" onClick={() => {
+                            const deal = deals.find((item) => item.id === activity.dealId);
+                            if (deal) setDetailsDeal(deal);
+                          }}>Open deal</Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+                {!selectedCalendarActivities.length && <Empty>No follow-ups are scheduled for this day.</Empty>}
+              </CardContent>
+            </Card>
+          </div>
+        )}
+
+        {section === "goals" && (
+          <div className="space-y-6">
+            <Card>
+              <CardHeader><CardTitle>Goal progress · {periodLabels[period]}</CardTitle></CardHeader>
+              <CardContent className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {goals.map((goal) => (
+                  <Card key={goal.id} className="border-muted-foreground/20">
+                    <CardHeader><CardTitle className="text-base">{goal.agent?.name ?? "Archived salesperson"}</CardTitle><p className="text-sm text-muted-foreground">{dateLabel(goal.periodStart)} – {dateLabel(goal.periodEnd)}</p></CardHeader>
+                    <CardContent className="space-y-3 text-sm">
+                      <ProgressLine label="Activities" current={goal.progress.activities} target={goal.targetActivities} />
+                      <ProgressLine label="Deals created" current={goal.progress.dealsCreated} target={goal.targetDealsCreated} />
+                      <ProgressLine label="Deals won" current={goal.progress.dealsWon} target={goal.targetDealsWon} />
+                      <ProgressLine label="Won value" current={goal.progress.valueWon} target={goal.targetValue} currency />
+                    </CardContent>
+                  </Card>
+                ))}
+                {!goals.length && <Empty>No goals are set for this period.</Empty>}
+              </CardContent>
+            </Card>
+            {user?.role === "admin" && (
+              <Card>
+                <CardHeader><CardTitle>Set a salesperson goal</CardTitle><p className="text-sm text-muted-foreground">Goals are created by Admins only. Dates use the current period bounds returned by the API.</p></CardHeader>
+                <CardContent>
+                  <form className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5" onSubmit={createGoal}>
+                    <div className="space-y-2"><Label>Salesperson</Label><Select value={goalForm.agentId} onValueChange={(value) => setGoalForm({ ...goalForm, agentId: value })}><SelectTrigger><SelectValue placeholder="Choose salesperson" /></SelectTrigger><SelectContent>{options?.agents.map((agent) => <SelectItem key={agent.id} value={String(agent.id)}>{agent.name}</SelectItem>)}</SelectContent></Select></div>
+                    <TargetInput label="Activities" value={goalForm.targetActivities} onChange={(value) => setGoalForm({ ...goalForm, targetActivities: value })} />
+                    <TargetInput label="Deals created" value={goalForm.targetDealsCreated} onChange={(value) => setGoalForm({ ...goalForm, targetDealsCreated: value })} />
+                    <TargetInput label="Deals won" value={goalForm.targetDealsWon} onChange={(value) => setGoalForm({ ...goalForm, targetDealsWon: value })} />
+                    <TargetInput label="Won value (ZAR)" value={goalForm.targetValue} onChange={(value) => setGoalForm({ ...goalForm, targetValue: value })} />
+                    <div className="sm:col-span-2 xl:col-span-5"><Button type="submit" disabled={mutation.isPending || !goalForm.agentId || !overviewQuery.data}>Set goal</Button></div>
+                  </form>
+                </CardContent>
+              </Card>
+            )}
+          </div>
+        )}
+
+        {section === "insights" && report && (
+          <div className="space-y-6">
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              <Metric title="Deals created" value={report.summary.dealsCreated} />
+              <Metric title="Deals won" value={report.summary.dealsWon} />
+              <Metric title="Won value" value={money(report.summary.wonValue)} />
+              <Metric title="Active pipeline value" value={money(report.summary.activePipelineValue)} />
+              <Metric title="Weighted pipeline" value={money(report.summary.weightedPipelineValue)} />
+              <Metric
+                title="Win rate · latest close"
+                value={report.summary.winRate === null ? "—" : `${Math.round(report.summary.winRate * 100)}%`}
+                detail={`${report.summary.wonTransitions} won / ${report.summary.lostTransitions} lost`}
+              />
+            </div>
+            <div className="grid gap-6 xl:grid-cols-2">
+              <Card>
+                <CardHeader><CardTitle>Active pipeline by stage</CardTitle><p className="text-sm text-muted-foreground">Current open deals and probability-weighted value.</p></CardHeader>
+                <CardContent className="space-y-4">
+                  {activeReportStages.map((stage) => (
+                    <div key={stage.stageId} className="space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                        <span className="font-medium">{stage.pipelineName} · {stage.stageName}</span>
+                        <span>{stage.dealCount} · {money(stage.value)} · weighted {money(stage.weightedValue)}</span>
+                      </div>
+                      <div className="h-2 overflow-hidden rounded-full bg-muted">
+                        <div className="h-full rounded-full bg-primary" style={{ width: `${(stage.dealCount / maxReportStageDeals) * 100}%` }} />
+                      </div>
+                    </div>
+                  ))}
+                  {!activeReportStages.length && <Empty>No active pipeline stages are available.</Empty>}
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader><CardTitle>Activity mix · {periodLabels[period]}</CardTitle><p className="text-sm text-muted-foreground">{report.summary.activities} activities recorded in this period.</p></CardHeader>
+                <CardContent className="space-y-4">
+                  {report.activityBreakdown.map((activity) => (
+                    <div key={activity.activityType} className="space-y-1">
+                      <div className="flex items-center justify-between text-sm"><span className="capitalize">{activity.activityType.replace("_", " ")}</span><span>{activity.total}</span></div>
+                      <div className="h-2 overflow-hidden rounded-full bg-muted">
+                        <div className="h-full rounded-full bg-primary" style={{ width: `${(activity.total / maxActivityCount) * 100}%` }} />
+                      </div>
+                    </div>
+                  ))}
+                  {!report.activityBreakdown.length && <Empty>No activities were recorded in this period.</Empty>}
+                </CardContent>
+              </Card>
+            </div>
+            <Card>
+              <CardHeader><CardTitle>Salesperson performance</CardTitle><p className="text-sm text-muted-foreground">Period totals and current open pipeline, scoped to your SalesDesk access.</p></CardHeader>
+              <CardContent className="overflow-x-auto">
+                {report.agentPerformance.length ? (
+                  <table className="w-full min-w-[700px] text-left text-sm">
+                    <thead><tr className="border-b text-muted-foreground"><th className="py-2 pr-3 font-medium">Salesperson</th><th className="py-2 pr-3 font-medium">Activities</th><th className="py-2 pr-3 font-medium">Deals created</th><th className="py-2 pr-3 font-medium">Deals won</th><th className="py-2 pr-3 font-medium">Won value</th><th className="py-2 font-medium">Open pipeline</th></tr></thead>
+                    <tbody>
+                      {report.agentPerformance.map((agent) => (
+                        <tr key={agent.agentId} className="border-b last:border-0">
+                          <td className="py-3 pr-3 font-medium">{agent.name}{agent.isArchived && <Badge className="ml-2" variant="secondary">Archived</Badge>}</td>
+                          <td className="py-3 pr-3">{agent.activities}</td>
+                          <td className="py-3 pr-3">{agent.dealsCreated}</td>
+                          <td className="py-3 pr-3">{agent.dealsWon}</td>
+                          <td className="py-3 pr-3">{money(agent.wonValue)}</td>
+                          <td className="py-3">{money(agent.activePipelineValue)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : <Empty>No active salespeople are configured.</Empty>}
+              </CardContent>
+            </Card>
+          </div>
+        )}
+
+        {section === "mobile" && (
+          <div className="mx-auto max-w-xl space-y-5">
+            <Card>
+              <CardHeader><CardTitle>Quick activity entry</CardTitle><p className="text-sm text-muted-foreground">A compact view for logging work from a phone.</p></CardHeader>
+              <CardContent>
+                <form className="space-y-4" onSubmit={createActivity}>
+                  <div className="space-y-2"><Label>Customer</Label><Select value={activityForm.organizationId} onValueChange={(value) => setActivityForm({ ...activityForm, organizationId: value, dealId: "" })}><SelectTrigger><SelectValue placeholder="Select customer" /></SelectTrigger><SelectContent>{options?.organizations.map((org) => <SelectItem key={org.id} value={String(org.id)}>{org.name}</SelectItem>)}</SelectContent></Select></div>
+                  <div className="space-y-2"><Label>Activity type</Label><Select value={activityForm.activityType} onValueChange={(value) => setActivityForm({ ...activityForm, activityType: value })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{["call", "meeting", "email", "whatsapp", "site_visit", "follow_up", "quote_sent"].map((item) => <SelectItem key={item} value={item}>{item.replace("_", " ")}</SelectItem>)}</SelectContent></Select></div>
+                  <div className="space-y-2"><Label>Related deal (optional)</Label><Select value={activityForm.dealId || "none"} onValueChange={(value) => {
+                    const selected = openDeals.find((deal) => deal.id === Number(value));
+                    setActivityForm({ ...activityForm, dealId: value === "none" ? "" : value, ...(selected ? { organizationId: String(selected.organizationId) } : {}) });
+                  }}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">No deal</SelectItem>{openDeals.map((deal) => <SelectItem key={deal.id} value={String(deal.id)}>{deal.title}</SelectItem>)}</SelectContent></Select></div>
+                  {!salesperson && <div className="space-y-2"><Label>Salesperson</Label><Select value={activityForm.salespersonAgentId} onValueChange={(value) => setActivityForm({ ...activityForm, salespersonAgentId: value })}><SelectTrigger><SelectValue placeholder="Choose salesperson" /></SelectTrigger><SelectContent>{options?.agents.map((agent) => <SelectItem key={agent.id} value={String(agent.id)}>{agent.name}</SelectItem>)}</SelectContent></Select></div>}
+                  <div className="space-y-2"><Label>Summary</Label><Textarea required value={activityForm.subject} onChange={(event) => setActivityForm({ ...activityForm, subject: event.target.value })} rows={2} /></div>
+                  <div className="space-y-2"><Label>Next step</Label><Input value={activityForm.nextStep} onChange={(event) => setActivityForm({ ...activityForm, nextStep: event.target.value })} /></div>
+                  <div className="space-y-2"><Label>Due date (SAST)</Label><Input type="datetime-local" value={activityForm.nextStepDueAt} onChange={(event) => setActivityForm({ ...activityForm, nextStepDueAt: event.target.value })} /></div>
+                  <Button className="w-full" type="submit" disabled={mutation.isPending || !activityFormValid}>Save activity</Button>
+                </form>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader><CardTitle>My open deals</CardTitle></CardHeader>
+              <CardContent className="space-y-3">{openDeals.map((deal) => <DealSummary key={deal.id} deal={deal} />)}{!openDeals.length && <Empty>No open deals assigned.</Empty>}</CardContent>
+            </Card>
+          </div>
+        )}
+
+        {section === "rules" && (
+          <Card>
+            <CardHeader><CardTitle>How SalesDesk access and records work</CardTitle><p className="text-sm text-muted-foreground">Rules enforced by the API; this page is an at-a-glance reference.</p></CardHeader>
+            <CardContent className="grid gap-4 md:grid-cols-2">
+              <Rule title="Account access">Sales accounts remain Agent accounts and are enabled by an explicit salesperson flag. They see only SalesDesk pages and only their own CRM records.</Rule>
+              <Rule title="Deal ownership">Salesperson ownership is resolved from the signed-in account. Admins and Supervisors can assign a deal to an active salesperson; creator and owner are stored separately.</Rule>
+              <Rule title="Stage history">Forward stage changes need no note. Moving backward needs a correction note. Won/Lost deals can only be reopened to an active stage by an Admin or Supervisor with a reason.</Rule>
+              <Rule title="Assignment history">Reassignment is separate from stage history and requires a reason. Archived-owner deals are read-only until reassigned.</Rule>
+              <Rule title="Goals and periods">Only Admins create goals. Activity, deal-created, deal-won and won-value targets are separate. Period boundaries are calculated in South Africa time.</Rule>
+              <Rule title="Archive and deletion">CRM history is retained. Deals are archived rather than deleted, and archived records are excluded from normal pipeline results.</Rule>
+            </CardContent>
+          </Card>
+        )}
+      </div>
+      <Dialog open={Boolean(reassigningDeal)} onOpenChange={(open) => { if (!open) setReassigningDeal(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Reassign deal owner</DialogTitle>
+            <DialogDescription>Assignment history is recorded separately from stage history.</DialogDescription>
+          </DialogHeader>
+          <form className="space-y-4" onSubmit={saveReassignment}>
+            <div className="space-y-2"><Label>New owner</Label><Select value={reassignForm.ownerAgentId} onValueChange={(value) => setReassignForm({ ...reassignForm, ownerAgentId: value })}><SelectTrigger><SelectValue placeholder="Choose active salesperson" /></SelectTrigger><SelectContent>{options?.agents.map((agent) => <SelectItem key={agent.id} value={String(agent.id)}>{agent.name}</SelectItem>)}</SelectContent></Select></div>
+            <div className="space-y-2"><Label>Reason</Label><Textarea required value={reassignForm.reason} onChange={(event) => setReassignForm({ ...reassignForm, reason: event.target.value })} rows={3} /></div>
+            <DialogFooter><Button type="button" variant="outline" onClick={() => setReassigningDeal(null)}>Cancel</Button><Button type="submit" disabled={mutation.isPending || !reassignForm.ownerAgentId || !reassignForm.reason.trim()}>Reassign deal</Button></DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={Boolean(historyDeal)} onOpenChange={(open) => { if (!open) setHistoryDeal(null); }}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader><DialogTitle>History · {historyDeal?.title}</DialogTitle><DialogDescription>Stage transitions and ownership changes are kept as separate audit trails.</DialogDescription></DialogHeader>
+          {historyQuery.isLoading ? <p className="py-4 text-sm text-muted-foreground">Loading history…</p> : historyQuery.error ? <p role="alert" className="text-sm text-destructive">{historyQuery.error instanceof Error ? historyQuery.error.message : "Could not load history."}</p> : (
+            <div className="grid gap-6 md:grid-cols-2">
+              <div><h3 className="mb-3 font-semibold">Stage history</h3><div className="space-y-3">{historyQuery.data?.stageHistory.map((entry) => <div key={entry.id} className="border-l-2 border-primary/30 pl-3 text-sm"><p className="font-medium">{entry.fromStageName ?? (entry.fromStage ? stageLabel(entry.fromStage) : "—")} → {entry.toStageName ?? stageLabel(entry.toStage)}</p><p className="text-muted-foreground">{dateLabel(entry.changedAt)} · {entry.changedByUserId ?? "System"}</p>{entry.note && <p className="mt-1">{entry.note}</p>}</div>)}{!historyQuery.data?.stageHistory.length && <Empty>No stage changes.</Empty>}</div></div>
+              <div><h3 className="mb-3 font-semibold">Assignment history</h3><div className="space-y-3">{historyQuery.data?.assignmentHistory.map((entry) => <div key={entry.id} className="border-l-2 border-amber-400 pl-3 text-sm"><p className="font-medium">{entry.fromAgentId ?? "Unassigned"} → {options?.agents.find((agent) => agent.id === entry.toAgentId)?.name ?? `Agent ${entry.toAgentId}`}</p><p className="text-muted-foreground">{dateLabel(entry.changedAt)} · {entry.changedByUserId ?? "System"}</p>{entry.reason && <p className="mt-1">{entry.reason}</p>}</div>)}{!historyQuery.data?.assignmentHistory.length && <Empty>No assignment changes.</Empty>}</div></div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+      <Dialog open={Boolean(detailsDeal)} onOpenChange={(open) => { if (!open) setDetailsDeal(null); }}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
+          <DialogHeader>
+            <DialogTitle>{dealDetailQuery.data?.data.title ?? detailsDeal?.title}</DialogTitle>
+            <DialogDescription>{dealDetailQuery.data?.data.organization?.name ?? detailsDeal?.organization?.name ?? "Deal details"} · {dealDetailQuery.data?.data.pipeline?.name ?? detailsDeal?.pipeline?.name ?? "Pipeline"}</DialogDescription>
+          </DialogHeader>
+          {dealDetailQuery.isLoading ? <p className="py-4 text-sm text-muted-foreground">Loading deal details…</p> : dealDetailQuery.error ? <p role="alert" className="text-sm text-destructive">{dealDetailQuery.error instanceof Error ? dealDetailQuery.error.message : "Could not load deal details."}</p> : dealDetailQuery.data?.data && (
+            <div className="space-y-6">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Metric title="Deal value" value={money(dealDetailQuery.data.data.value)} />
+                <Metric title="Stage" value={`${dealDetailQuery.data.data.stageName} · ${dealDetailQuery.data.data.stageProbability}%`} />
+                <Metric title="Expected close" value={dateLabel(dealDetailQuery.data.data.expectedCloseDate)} />
+              </div>
+              <div className="space-y-2">
+                <div className="flex justify-between text-xs text-muted-foreground"><span>Pipeline progress</span><span>{dealDetailQuery.data.data.stagePosition + 1} of {pipelines.find((pipeline) => pipeline.id === dealDetailQuery.data?.data.pipelineId)?.stages.filter((stage) => stage.stageKind === "active").length ?? 1} active stages</span></div>
+                <div className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full bg-primary" style={{ width: `${Math.min(100, dealDetailQuery.data.data.stageProbability)}%` }} /></div>
+              </div>
+              {user?.role === "admin" && <div><Button variant="outline" size="sm" onClick={addCustomField}>Add custom field</Button></div>}
+              <form className="space-y-4 rounded-md border p-4" onSubmit={saveDealDetails}>
+                <h3 className="font-semibold">Custom fields</h3>
+                {dealDetailQuery.data.data.fields.map((field) => (
+                  <div key={field.id} className="space-y-2">
+                    <Label>{field.name}{field.isRequired ? " *" : ""}</Label>
+                    {field.fieldType === "single_select" ? (
+                      <Select value={String(detailValues[field.fieldKey] ?? "")} onValueChange={(value) => setDetailValues((current) => ({ ...current, [field.fieldKey]: value }))}>
+                        <SelectTrigger><SelectValue placeholder="Choose" /></SelectTrigger><SelectContent>{field.options.map((option) => <SelectItem key={option} value={option}>{option}</SelectItem>)}</SelectContent>
+                      </Select>
+                    ) : field.fieldType === "multi_select" ? (
+                      <Input value={Array.isArray(detailValues[field.fieldKey]) ? (detailValues[field.fieldKey] as string[]).join(", ") : ""} placeholder="Separate options with commas" onChange={(event) => setDetailValues((current) => ({ ...current, [field.fieldKey]: event.target.value.split(",").map((value) => value.trim()).filter(Boolean) }))} />
+                    ) : (
+                      <Input
+                        type={field.fieldType === "number" ? "number" : field.fieldType === "date" ? "date" : "text"}
+                        value={String(detailValues[field.fieldKey] ?? "")}
+                        onChange={(event) => setDetailValues((current) => ({
+                          ...current,
+                          [field.fieldKey]: field.fieldType === "number"
+                            ? event.target.value === "" ? null : Number(event.target.value)
+                            : event.target.value,
+                        }))}
+                      />
+                    )}
+                  </div>
+                ))}
+                {!dealDetailQuery.data.data.fields.length && <p className="text-sm text-muted-foreground">No custom fields have been configured.</p>}
+                <Button type="submit" disabled={mutation.isPending}>Save custom fields</Button>
+              </form>
+              <section className="space-y-3">
+                <h3 className="font-semibold">Timeline</h3>
+                {dealDetailQuery.data.data.timeline.map((item) => (
+                  <div key={item.id} className="border-l-2 border-primary/30 pl-3 text-sm">
+                    <div className="flex flex-wrap justify-between gap-2"><p className="font-medium">{item.subject || item.activityType?.replace("_", " ") || item.type}</p><p className="text-xs text-muted-foreground">{dateLabel(item.occurredAt)}</p></div>
+                    {item.notes && <p className="mt-1 text-muted-foreground">{item.notes}</p>}
+                  </div>
+                ))}
+                {!dealDetailQuery.data.data.timeline.length && <Empty>No timeline events recorded.</Empty>}
+              </section>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+      <Dialog open={Boolean(selectedLead)} onOpenChange={(open) => { if (!open) setSelectedLead(null); }}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader><DialogTitle>{selectedLead?.name}</DialogTitle><DialogDescription>{selectedLead?.company || "Prospect"} · Owner: {selectedLead?.owner?.name ?? "Unknown"}</DialogDescription></DialogHeader>
+          {selectedLead && (
+            <div className="space-y-5">
+              <div className="grid gap-2 text-sm sm:grid-cols-2"><p>Email: {selectedLead.email || "Not set"}</p><p>Phone: {selectedLead.phone || "Not set"}</p><p>Source: {selectedLead.source || "Not set"}</p><p>Status: {selectedLead.status}</p></div>
+              <section className="space-y-3"><h3 className="font-semibold">Lead activity history</h3>{leadActivitiesQuery.data?.data.map((activity) => <div key={activity.id} className="border-l-2 border-primary/30 pl-3 text-sm"><p className="font-medium">{activity.subject || activity.activityType.replace("_", " ")}</p><p className="text-xs text-muted-foreground">{dateLabel(activity.occurredAt)}</p>{activity.notes && <p className="mt-1">{activity.notes}</p>}</div>)}{!leadActivitiesQuery.data?.data.length && <Empty>No lead interactions yet.</Empty>}</section>
+              {selectedLead.status !== "converted" && (
+                <>
+                  <form className="space-y-3 rounded-md border p-4" onSubmit={logLeadActivity}>
+                    <h3 className="font-semibold">Log an interaction</h3>
+                    <Select value={leadActivityForm.activityType} onValueChange={(value) => setLeadActivityForm({ ...leadActivityForm, activityType: value })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{["call", "meeting", "email", "whatsapp", "site_visit", "follow_up", "quote_sent"].map((item) => <SelectItem key={item} value={item}>{item.replace("_", " ")}</SelectItem>)}</SelectContent></Select>
+                    <Input placeholder="Subject" value={leadActivityForm.subject} onChange={(event) => setLeadActivityForm({ ...leadActivityForm, subject: event.target.value })} />
+                    <Textarea placeholder="Notes" value={leadActivityForm.notes} onChange={(event) => setLeadActivityForm({ ...leadActivityForm, notes: event.target.value })} />
+                    <Button type="submit" disabled={mutation.isPending}>Save interaction</Button>
+                  </form>
+                  <form className="space-y-3 rounded-md border p-4" onSubmit={convertLead}>
+                    <h3 className="font-semibold">Convert to deal</h3>
+                    <p className="text-sm text-muted-foreground">Lead activity history will remain linked and appear on the deal timeline.</p>
+                    <div className="space-y-2"><Label>Existing organization (optional)</Label><Select value={convertForm.organizationId || "auto"} onValueChange={(value) => setConvertForm({ ...convertForm, organizationId: value === "auto" ? "" : value })}><SelectTrigger><SelectValue placeholder="Create from company name" /></SelectTrigger><SelectContent><SelectItem value="auto">Create from company name</SelectItem>{options?.organizations.map((organization) => <SelectItem key={organization.id} value={String(organization.id)}>{organization.name}</SelectItem>)}</SelectContent></Select></div>
+                    <div className="grid gap-3 sm:grid-cols-2"><div className="space-y-2"><Label>Deal title</Label><Input value={convertForm.title} onChange={(event) => setConvertForm({ ...convertForm, title: event.target.value })} /></div><div className="space-y-2"><Label>Value (ZAR)</Label><Input type="number" min="0" step="0.01" value={convertForm.value} onChange={(event) => setConvertForm({ ...convertForm, value: event.target.value })} /></div></div>
+                    {!selectedLead.company && !convertForm.organizationId && <p className="text-sm text-destructive">Select an organization or add a company to the lead before converting.</p>}
+                    <Button type="submit" disabled={mutation.isPending || (!selectedLead.company && !convertForm.organizationId)}>Convert to deal</Button>
+                  </form>
+                </>
+              )}
+              {selectedLead.convertedDealId && <p className="text-sm">Converted to deal #{selectedLead.convertedDealId}.</p>}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+      <Dialog open={importOpen} onOpenChange={setImportOpen}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader><DialogTitle>Import deals</DialogTitle><DialogDescription>Import rows must use existing organization names. Validate first; no records are written until you confirm.</DialogDescription></DialogHeader>
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" onClick={downloadImportTemplate}>Download template</Button><Input type="file" accept=".xlsx,.xls,.csv" onChange={(event) => void readImportFile(event.target.files?.[0])} /></div>
+            {importRows.length > 0 && <p className="text-sm">{importRows.length} rows loaded for {selectedPipeline?.name ?? "the default pipeline"}.</p>}
+            <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={!importRows.length} onClick={() => void validateImport()}>Validate import</Button><Button type="button" disabled={!importValidation?.valid || mutation.isPending} onClick={() => void runImport()}>Import {importRows.length} deals</Button></div>
+            {importValidation && <div className={`rounded-md border p-3 text-sm ${importValidation.valid ? "border-green-500/40 bg-green-500/5" : "border-destructive/40 bg-destructive/5"}`}><p>{importValidation.valid ? `${importValidation.rowsChecked} rows passed validation.` : `${importValidation.errors.length} rows need attention.`}</p>{importValidation.errors.map((item) => <p key={item.row} className="mt-2">Row {item.row}: {item.errors.join(" ")}</p>)}</div>}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </AppLayout>
+  );
+}
+
+function Metric({ title, value, danger = false, detail }: { title: string; value: string | number; danger?: boolean; detail?: string }) {
+  return <Card><CardContent className="pt-6"><p className="text-sm text-muted-foreground">{title}</p><p className={`mt-2 text-2xl font-bold ${danger ? "text-destructive" : ""}`}>{value}</p>{detail && <p className="mt-1 text-xs text-muted-foreground">{detail}</p>}</CardContent></Card>;
+}
+
+function DealSummary({ deal }: { deal: Deal }) {
+  return (
+    <div className="flex items-center justify-between gap-3 border-b pb-3 last:border-0 last:pb-0">
+      <div className="min-w-0"><p className="truncate font-medium">{deal.title}</p><p className="truncate text-sm text-muted-foreground">{deal.organization?.name ?? "Organization"}{deal.organization?.isArchived ? " (archived)" : ""} · {deal.owner?.name ?? "Unknown owner"}</p></div>
+      <div className="shrink-0 text-right"><p className="font-semibold">{money(deal.value)}</p><Badge variant="outline">{deal.stageName || stageLabel(deal.stage)}</Badge></div>
+    </div>
+  );
+}
+
+function ProgressLine({ label, current, target, currency = false }: { label: string; current: number; target: number; currency?: boolean }) {
+  const percent = target > 0 ? Math.min(100, Math.round(current / target * 100)) : 0;
+  return (
+    <div>
+      <div className="mb-1 flex justify-between gap-2"><span>{label}</span><span className="font-medium">{currency ? money(current) : current} / {currency ? money(target) : target}</span></div>
+      <div className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary" style={{ width: `${percent}%` }} /></div>
+    </div>
+  );
+}
+
+function TargetInput({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return <div className="space-y-2"><Label>{label}</Label><Input type="number" min="0" step="1" value={value} onChange={(event) => onChange(event.target.value)} /></div>;
+}
+
+function Rule({ title, children }: { title: string; children: string }) {
+  return <div className="rounded-lg border p-4"><h3 className="font-semibold">{title}</h3><p className="mt-2 text-sm leading-6 text-muted-foreground">{children}</p></div>;
+}
+
+function Empty({ children }: { children: string }) {
+  return <p className="py-4 text-center text-sm text-muted-foreground">{children}</p>;
+}

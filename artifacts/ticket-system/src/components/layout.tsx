@@ -16,6 +16,12 @@ import {
   BookOpen,
   Boxes,
   LogOut,
+  TrendingUp,
+  UserPlus,
+  CalendarDays,
+  ClipboardList,
+  Smartphone,
+  ShieldCheck,
 } from "lucide-react";
 import { NotificationBell } from "./notification-bell";
 import { useSupportUser } from "@/hooks/use-support-user";
@@ -72,7 +78,7 @@ export function AppLayout({ children }: LayoutProps) {
     window.location.href = loginPath;
   };
 
-  const navGroups = [
+  const supportNavGroups = [
     {
       label: "Work",
       items: [
@@ -113,6 +119,28 @@ export function AppLayout({ children }: LayoutProps) {
       ],
     },
   ];
+  const salesNavGroup = {
+    label: "SalesDesk",
+    items: [
+      { href: "/sales/overview", label: "Overview", icon: LayoutDashboard },
+      { href: "/sales/pipeline", label: "Pipeline", icon: TrendingUp },
+      { href: "/sales/leads", label: "Leads", icon: UserPlus },
+      { href: "/sales/deals", label: "Deals", icon: ClipboardList },
+      { href: "/sales/activities", label: "Activities", icon: ClipboardList },
+      { href: "/sales/calendar", label: "Calendar", icon: CalendarDays },
+      { href: "/sales/goals", label: "Goals", icon: CalendarDays },
+      { href: "/sales/insights", label: "Insights", icon: BarChart3 },
+      { href: "/sales/mobile", label: "Mobile", icon: Smartphone },
+      { href: "/sales/rules", label: "Rules", icon: ShieldCheck },
+    ],
+  };
+  const isSalesAccount = user?.role === "agent" && user.isSalesperson;
+  const canAccessSales = isSalesAccount || user?.role === "admin" || user?.role === "supervisor";
+  const navGroups = isSalesAccount
+    ? [salesNavGroup]
+    : canAccessSales
+      ? [...supportNavGroups, salesNavGroup]
+      : supportNavGroups;
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">
@@ -126,10 +154,10 @@ export function AppLayout({ children }: LayoutProps) {
               className="h-6 w-auto object-contain flex-shrink-0" 
             />
             <span className="font-bold text-lg text-sidebar-foreground tracking-tight truncate">
-              SupportDesk
+              {isSalesAccount ? "SalesDesk" : "SupportDesk"}
             </span>
           </div>
-          <NotificationBell />
+          {!isSalesAccount && <NotificationBell />}
         </div>
 
         {/* Navigation Links */}

@@ -12,17 +12,34 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   varchar,
 } from "drizzle-orm/pg-core";
 import { agentsTable } from "./agents";
 import { contactsTable } from "./contacts";
 import { organizationsTable } from "./organizations";
+import { stockItemsTable } from "./stock";
 import { usersTable } from "./auth";
 
 export type SalesDealStage = string;
 export type SalesActivityType = "call" | "meeting" | "email" | "whatsapp" | "site_visit" | "follow_up" | "quote_sent";
 export type SalesGoalPeriod = "weekly" | "monthly" | "quarterly";
 export type SalesPipelineStageKind = "active" | "won" | "lost";
+
+export const salesCustomerLeadCompaniesTable = pgTable(
+  "sales_customer_lead_companies",
+  {
+    id: serial("id").primaryKey(),
+    name: text("name").notNull(),
+    convertedOrganizationId: integer("converted_organization_id").references(() => organizationsTable.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("sales_customer_lead_companies_name_normalized_idx").on(sql`lower(btrim(${table.name}))`),
+    index("sales_customer_lead_companies_converted_org_idx").on(table.convertedOrganizationId),
+  ],
+);
 
 export const salesPipelinesTable = pgTable(
   "sales_pipelines",
@@ -72,11 +89,14 @@ export const salesDealsTable = pgTable(
     id: serial("id").primaryKey(),
     pipelineId: integer("pipeline_id").notNull().references(() => salesPipelinesTable.id, { onDelete: "restrict" }),
     pipelineStageId: integer("pipeline_stage_id").notNull().references(() => salesPipelineStagesTable.id, { onDelete: "restrict" }),
-    organizationId: integer("organization_id").notNull().references(() => organizationsTable.id, { onDelete: "restrict" }),
+    organizationId: integer("organization_id").references(() => organizationsTable.id, { onDelete: "restrict" }),
+    customerLeadCompanyId: integer("customer_lead_company_id").references(() => salesCustomerLeadCompaniesTable.id, { onDelete: "restrict" }),
     contactId: integer("contact_id").references(() => contactsTable.id, { onDelete: "set null" }),
     ownerAgentId: integer("owner_agent_id").notNull().references(() => agentsTable.id, { onDelete: "restrict" }),
     createdByUserId: varchar("created_by_user_id").references(() => usersTable.id, { onDelete: "set null" }),
     title: text("title").notNull(),
+    label: text("label").notNull().default("New"),
+    vehicleCount: integer("vehicle_count").notNull().default(0),
     value: numeric("value", { precision: 12, scale: 2, mode: "number" }).notNull().default(0),
     currency: text("currency").notNull().default("ZAR"),
     stage: text("stage").$type<SalesDealStage>().notNull().default("new"),
@@ -90,10 +110,29 @@ export const salesDealsTable = pgTable(
   },
   (table) => [
     check("sales_deals_value_nonnegative", sql`${table.value} >= 0`),
+    check("sales_deals_vehicle_count_nonnegative", sql`${table.vehicleCount} >= 0`),
+    check("sales_deals_single_company_source", sql`(${table.organizationId} is null) <> (${table.customerLeadCompanyId} is null)`),
     index("sales_deals_owner_archived_idx").on(table.ownerAgentId, table.isArchived),
     index("sales_deals_org_archived_idx").on(table.organizationId, table.isArchived),
+    index("sales_deals_customer_lead_company_idx").on(table.customerLeadCompanyId),
     index("sales_deals_stage_idx").on(table.stage),
     index("sales_deals_won_at_idx").on(table.wonAt),
+  ],
+);
+
+export const salesDealStockAllocationsTable = pgTable(
+  "sales_deal_stock_allocations",
+  {
+    id: serial("id").primaryKey(),
+    dealId: integer("deal_id").notNull().references(() => salesDealsTable.id, { onDelete: "cascade" }),
+    stockItemId: integer("stock_item_id").notNull().references(() => stockItemsTable.id, { onDelete: "restrict" }),
+    quantity: integer("quantity").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("sales_deal_stock_allocation_quantity_positive", sql`${table.quantity} > 0`),
+    unique("sales_deal_stock_allocation_deal_item_unique").on(table.dealId, table.stockItemId),
+    index("sales_deal_stock_allocations_deal_idx").on(table.dealId),
   ],
 );
 
@@ -102,7 +141,7 @@ export const salesActivitiesTable = pgTable(
   {
     id: serial("id").primaryKey(),
     dealId: integer("deal_id").references(() => salesDealsTable.id, { onDelete: "set null" }),
-    organizationId: integer("organization_id").notNull().references(() => organizationsTable.id, { onDelete: "restrict" }),
+    organizationId: integer("organization_id").references(() => organizationsTable.id, { onDelete: "restrict" }),
     salespersonAgentId: integer("salesperson_agent_id").notNull().references(() => agentsTable.id, { onDelete: "restrict" }),
     createdByUserId: varchar("created_by_user_id").references(() => usersTable.id, { onDelete: "set null" }),
     activityType: text("activity_type").$type<SalesActivityType>().notNull(),
@@ -135,12 +174,17 @@ export const salesLeadsTable = pgTable(
     id: serial("id").primaryKey(),
     name: text("name").notNull(),
     email: text("email"),
+    cellphone: text("cellphone"),
+    landline: text("landline"),
     phone: text("phone"),
     company: text("company"),
     source: text("source"),
+    vehicleCountEstimate: integer("vehicle_count_estimate"),
+    notes: text("notes"),
     status: text("status").notNull().default("new"),
     ownerAgentId: integer("owner_agent_id").notNull().references(() => agentsTable.id, { onDelete: "restrict" }),
     organizationId: integer("organization_id").references(() => organizationsTable.id, { onDelete: "set null" }),
+    customerLeadCompanyId: integer("customer_lead_company_id").references(() => salesCustomerLeadCompaniesTable.id, { onDelete: "set null" }),
     contactId: integer("contact_id").references(() => contactsTable.id, { onDelete: "set null" }),
     convertedDealId: integer("converted_deal_id").references(() => salesDealsTable.id, { onDelete: "set null" }),
     createdByUserId: varchar("created_by_user_id").references(() => usersTable.id, { onDelete: "set null" }),
@@ -150,8 +194,10 @@ export const salesLeadsTable = pgTable(
   },
   (table) => [
     check("sales_leads_status_valid", sql`${table.status} in ('new','contacted','qualified','disqualified','converted')`),
+    check("sales_leads_vehicle_count_estimate_nonnegative", sql`${table.vehicleCountEstimate} is null or ${table.vehicleCountEstimate} >= 0`),
     index("sales_leads_owner_status_idx").on(table.ownerAgentId, table.status, table.isArchived),
     index("sales_leads_company_idx").on(table.company),
+    index("sales_leads_customer_lead_company_idx").on(table.customerLeadCompanyId),
   ],
 );
 
@@ -271,5 +317,63 @@ export const salesDealAssignmentHistoryTable = pgTable(
   },
   (table) => [
     index("sales_assignment_history_deal_changed_idx").on(table.dealId, table.changedAt),
+  ],
+);
+
+export type SalesMailFolder = "inbox" | "sent" | "draft";
+export type SalesMailDirection = "inbound" | "outbound";
+
+export const salesMailTemplatesTable = pgTable(
+  "sales_mail_templates",
+  {
+    id: serial("id").primaryKey(),
+    name: text("name").notNull(),
+    subject: text("subject").notNull(),
+    bodyText: text("body_text").notNull(),
+    createdByUserId: varchar("created_by_user_id").references(() => usersTable.id, { onDelete: "set null" }),
+    isArchived: boolean("is_archived").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("sales_mail_template_name_unique").on(table.name),
+    index("sales_mail_templates_active_idx").on(table.isArchived, table.name),
+  ],
+);
+
+export const salesMailMessagesTable = pgTable(
+  "sales_mail_messages",
+  {
+    id: serial("id").primaryKey(),
+    externalId: text("external_id"),
+    threadId: text("thread_id"),
+    inReplyTo: text("in_reply_to"),
+    folder: text("folder").$type<SalesMailFolder>().notNull(),
+    direction: text("direction").$type<SalesMailDirection>().notNull(),
+    fromAddress: text("from_address").notNull(),
+    toAddresses: jsonb("to_addresses").$type<string[]>().notNull().default([]),
+    ccAddresses: jsonb("cc_addresses").$type<string[]>().notNull().default([]),
+    bccAddresses: jsonb("bcc_addresses").$type<string[]>().notNull().default([]),
+    subject: text("subject").notNull().default("(No subject)"),
+    textBody: text("text_body").notNull().default(""),
+    htmlBody: text("html_body"),
+    isRead: boolean("is_read").notNull().default(false),
+    dealId: integer("deal_id").references(() => salesDealsTable.id, { onDelete: "set null" }),
+    leadId: integer("lead_id").references(() => salesLeadsTable.id, { onDelete: "set null" }),
+    organizationId: integer("organization_id").references(() => organizationsTable.id, { onDelete: "set null" }),
+    createdByUserId: varchar("created_by_user_id").references(() => usersTable.id, { onDelete: "set null" }),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    receivedAt: timestamp("received_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("sales_mail_folder_valid", sql`${table.folder} in ('inbox','sent','draft')`),
+    check("sales_mail_direction_valid", sql`${table.direction} in ('inbound','outbound')`),
+    uniqueIndex("sales_mail_external_id_idx").on(table.externalId),
+    index("sales_mail_folder_received_idx").on(table.folder, table.receivedAt),
+    index("sales_mail_folder_sent_idx").on(table.folder, table.sentAt),
+    index("sales_mail_deal_idx").on(table.dealId),
+    index("sales_mail_lead_idx").on(table.leadId),
   ],
 );

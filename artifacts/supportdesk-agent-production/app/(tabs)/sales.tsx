@@ -25,8 +25,9 @@ type SalesDeal = {
   currency: string;
   stageName: string;
   stageKind: 'active' | 'won' | 'lost';
-  organizationId: number;
+  organizationId: number | null;
   organization: { name: string } | null;
+  customerLeadCompany: { name: string } | null;
   nextStepDueAt: string | null;
 };
 
@@ -34,10 +35,16 @@ type SalesLead = {
   id: number;
   name: string;
   email: string | null;
+  cellphone: string | null;
+  landline: string | null;
   phone: string | null;
   company: string | null;
+  organization: { name: string } | null;
+  customerLeadCompany: { name: string } | null;
   status: string;
   source: string | null;
+  vehicleCountEstimate: number | null;
+  notes: string | null;
 };
 
 type FollowUp = {
@@ -137,7 +144,11 @@ export default function SalesScreen() {
   const [leadName, setLeadName] = useState('');
   const [leadCompany, setLeadCompany] = useState('');
   const [leadEmail, setLeadEmail] = useState('');
-  const [leadPhone, setLeadPhone] = useState('');
+  const [leadCellphone, setLeadCellphone] = useState('');
+  const [leadLandline, setLeadLandline] = useState('');
+  const [leadSource, setLeadSource] = useState('');
+  const [leadVehicleCountEstimate, setLeadVehicleCountEstimate] = useState('');
+  const [leadNotes, setLeadNotes] = useState('');
   const [isSavingLead, setIsSavingLead] = useState(false);
   const [activityType, setActivityType] = useState<ActivityType>('call');
   const [subject, setSubject] = useState('');
@@ -185,7 +196,7 @@ export default function SalesScreen() {
     if (!query) return deals;
     return deals.filter((deal) =>
       deal.title.toLocaleLowerCase().includes(query)
-      || (deal.organization?.name ?? '').toLocaleLowerCase().includes(query),
+      || (deal.organization?.name ?? deal.customerLeadCompany?.name ?? '').toLocaleLowerCase().includes(query),
     );
   }, [deals, search]);
 
@@ -195,7 +206,9 @@ export default function SalesScreen() {
     return leads.filter((lead) =>
       lead.name.toLocaleLowerCase().includes(query)
       || (lead.company ?? '').toLocaleLowerCase().includes(query)
-      || (lead.email ?? '').toLocaleLowerCase().includes(query),
+      || (lead.email ?? '').toLocaleLowerCase().includes(query)
+      || (lead.cellphone ?? '').toLocaleLowerCase().includes(query)
+      || (lead.landline ?? '').toLocaleLowerCase().includes(query),
     );
   }, [leads, search]);
 
@@ -231,7 +244,7 @@ export default function SalesScreen() {
         method: 'POST',
         body: JSON.stringify({
           dealId: selectedDeal.id,
-          organizationId: selectedDeal.organizationId,
+          ...(selectedDeal.organizationId ? { organizationId: selectedDeal.organizationId } : {}),
           activityType,
           subject: subject.trim(),
           notes: notes.trim() || null,
@@ -251,8 +264,12 @@ export default function SalesScreen() {
   };
 
   const saveLead = async () => {
-    if (!leadName.trim()) {
-      Alert.alert('Name required', 'Enter the lead’s name before saving.');
+    if (!leadName.trim() || !leadCompany.trim()) {
+      Alert.alert('Lead details required', 'Enter the contact person and Customer Lead company before saving.');
+      return;
+    }
+    if (leadVehicleCountEstimate !== '' && (!Number.isSafeInteger(Number(leadVehicleCountEstimate)) || Number(leadVehicleCountEstimate) < 0)) {
+      Alert.alert('Invalid vehicle estimate', 'Enter a whole number of zero or more.');
       return;
     }
     setIsSavingLead(true);
@@ -261,16 +278,24 @@ export default function SalesScreen() {
         method: 'POST',
         body: JSON.stringify({
           name: leadName.trim(),
-          company: leadCompany.trim() || null,
+          company: leadCompany.trim(),
           email: leadEmail.trim() || null,
-          phone: leadPhone.trim() || null,
+          cellphone: leadCellphone.trim() || null,
+          landline: leadLandline.trim() || null,
+          source: leadSource.trim() || null,
+          vehicleCountEstimate: leadVehicleCountEstimate === '' ? null : Number(leadVehicleCountEstimate),
+          notes: leadNotes.trim() || null,
         }),
       });
       setIsLeadFormOpen(false);
       setLeadName('');
       setLeadCompany('');
       setLeadEmail('');
-      setLeadPhone('');
+      setLeadCellphone('');
+      setLeadLandline('');
+      setLeadSource('');
+      setLeadVehicleCountEstimate('');
+      setLeadNotes('');
       await loadData(true);
       Alert.alert('Lead added', 'The lead has been assigned to your account.');
     } catch (saveError) {
@@ -394,7 +419,7 @@ export default function SalesScreen() {
                 <View style={styles.dealTop}>
                   <View style={{ flex: 1, paddingRight: 10 }}>
                     <Text style={[styles.dealTitle, { color: colors.foreground }]}>{deal.title}</Text>
-                    <Text style={[styles.muted, { color: colors.mutedForeground }]}>{deal.organization?.name ?? 'Customer'}</Text>
+                    <Text style={[styles.muted, { color: colors.mutedForeground }]}>{deal.organization?.name ?? deal.customerLeadCompany?.name ?? 'Customer Lead'}</Text>
                   </View>
                   <Text style={[styles.dealValue, { color: colors.foreground }]}>{formatCurrency(deal.value, deal.currency)}</Text>
                 </View>
@@ -442,7 +467,9 @@ export default function SalesScreen() {
                 <View style={styles.dealTop}>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.dealTitle, { color: colors.foreground }]}>{lead.name}</Text>
-                    <Text style={[styles.muted, { color: colors.mutedForeground }]}>{lead.company || 'Individual lead'}</Text>
+                    <Text style={[styles.muted, { color: colors.mutedForeground }]}>{lead.organization?.name ?? lead.customerLeadCompany?.name ?? lead.company ?? 'Individual lead'}</Text>
+                    {lead.cellphone || lead.landline ? <Text style={[styles.muted, { color: colors.mutedForeground }]}>{[lead.cellphone && `Cell: ${lead.cellphone}`, lead.landline && `Landline: ${lead.landline}`].filter(Boolean).join(' · ')}</Text> : null}
+                    {lead.source || lead.vehicleCountEstimate !== null ? <Text style={[styles.muted, { color: colors.mutedForeground }]}>{[lead.source && `Source: ${lead.source}`, lead.vehicleCountEstimate !== null && `${lead.vehicleCountEstimate} vehicles estimated`].filter(Boolean).join(' · ')}</Text> : null}
                   </View>
                   <View style={[styles.stagePill, { backgroundColor: colors.accent }]}>
                     <Text style={{ color: colors.accentForeground, fontFamily: 'Inter_600SemiBold', fontSize: 11 }}>
@@ -482,7 +509,7 @@ export default function SalesScreen() {
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.dealTitle, { color: colors.foreground }]}>{item.nextStep || item.subject || 'Follow up'}</Text>
                   <Text style={[styles.muted, { color: colors.mutedForeground }]}>
-                    {item.organization?.name ?? 'Customer'}{item.deal?.title ? ` · ${item.deal.title}` : ''}
+                    {item.organization?.name ?? deals.find((deal) => deal.id === item.dealId)?.customerLeadCompany?.name ?? 'Customer'}{item.deal?.title ? ` · ${item.deal.title}` : ''}
                   </Text>
                   <Text style={[styles.dueText, { color: colors.primary }]}>{formatSastDate(item.nextStepDueAt, true)}</Text>
                 </View>
@@ -625,26 +652,26 @@ export default function SalesScreen() {
             <View style={styles.modalHeader}>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Add a lead</Text>
-                <Text style={[styles.muted, { color: colors.mutedForeground }]}>The lead will be assigned to you.</Text>
+                <Text style={[styles.muted, { color: colors.mutedForeground }]}>Prospect only; a customer is created when its deal is Won.</Text>
               </View>
               <Pressable accessibilityLabel="Close lead form" onPress={() => setIsLeadFormOpen(false)} style={styles.closeButton}>
                 <Feather name="x" size={21} color={colors.mutedForeground} />
               </Pressable>
             </View>
             <ScrollView keyboardShouldPersistTaps="handled">
-              <Text style={[styles.inputLabel, { color: colors.foreground }]}>Name *</Text>
-              <TextInput
-                value={leadName}
-                onChangeText={setLeadName}
-                placeholder="Lead name"
-                placeholderTextColor={colors.mutedForeground}
-                style={[styles.formInput, { color: colors.foreground, backgroundColor: colors.card, borderColor: colors.border }]}
-              />
-              <Text style={[styles.inputLabel, { color: colors.foreground }]}>Company</Text>
+              <Text style={[styles.inputLabel, { color: colors.foreground }]}>Company / Customer Lead company *</Text>
               <TextInput
                 value={leadCompany}
                 onChangeText={setLeadCompany}
                 placeholder="Company name"
+                placeholderTextColor={colors.mutedForeground}
+                style={[styles.formInput, { color: colors.foreground, backgroundColor: colors.card, borderColor: colors.border }]}
+              />
+              <Text style={[styles.inputLabel, { color: colors.foreground }]}>Contact person *</Text>
+              <TextInput
+                value={leadName}
+                onChangeText={setLeadName}
+                placeholder="Contact person"
                 placeholderTextColor={colors.mutedForeground}
                 style={[styles.formInput, { color: colors.foreground, backgroundColor: colors.card, borderColor: colors.border }]}
               />
@@ -658,14 +685,50 @@ export default function SalesScreen() {
                 autoCapitalize="none"
                 style={[styles.formInput, { color: colors.foreground, backgroundColor: colors.card, borderColor: colors.border }]}
               />
-              <Text style={[styles.inputLabel, { color: colors.foreground }]}>Phone</Text>
+              <Text style={[styles.inputLabel, { color: colors.foreground }]}>Cellphone</Text>
               <TextInput
-                value={leadPhone}
-                onChangeText={setLeadPhone}
-                placeholder="Phone number"
+                value={leadCellphone}
+                onChangeText={setLeadCellphone}
+                placeholder="Cellphone number"
                 placeholderTextColor={colors.mutedForeground}
                 keyboardType="phone-pad"
                 style={[styles.formInput, { color: colors.foreground, backgroundColor: colors.card, borderColor: colors.border }]}
+              />
+              <Text style={[styles.inputLabel, { color: colors.foreground }]}>Landline</Text>
+              <TextInput
+                value={leadLandline}
+                onChangeText={setLeadLandline}
+                placeholder="Landline number"
+                placeholderTextColor={colors.mutedForeground}
+                keyboardType="phone-pad"
+                style={[styles.formInput, { color: colors.foreground, backgroundColor: colors.card, borderColor: colors.border }]}
+              />
+              <Text style={[styles.inputLabel, { color: colors.foreground }]}>Source</Text>
+              <TextInput
+                value={leadSource}
+                onChangeText={setLeadSource}
+                placeholder="Website, referral, event…"
+                placeholderTextColor={colors.mutedForeground}
+                style={[styles.formInput, { color: colors.foreground, backgroundColor: colors.card, borderColor: colors.border }]}
+              />
+              <Text style={[styles.inputLabel, { color: colors.foreground }]}>Vehicle count estimate</Text>
+              <TextInput
+                value={leadVehicleCountEstimate}
+                onChangeText={setLeadVehicleCountEstimate}
+                placeholder="Optional"
+                placeholderTextColor={colors.mutedForeground}
+                keyboardType="number-pad"
+                style={[styles.formInput, { color: colors.foreground, backgroundColor: colors.card, borderColor: colors.border }]}
+              />
+              <Text style={[styles.inputLabel, { color: colors.foreground }]}>Notes</Text>
+              <TextInput
+                value={leadNotes}
+                onChangeText={setLeadNotes}
+                placeholder="Lead notes"
+                placeholderTextColor={colors.mutedForeground}
+                multiline
+                textAlignVertical="top"
+                style={[styles.formInput, { color: colors.foreground, backgroundColor: colors.card, borderColor: colors.border, minHeight: 88 }]}
               />
               <Pressable
                 disabled={isSavingLead}

@@ -161,6 +161,25 @@ $requirements = [ordered]@{
             'id', 'deal_id', 'field_id', 'value', 'updated_by_user_id', 'updated_at'
         )
     }
+    '20261209_sales_customer_lead_companies.sql' = [ordered]@{
+        sales_customer_lead_companies = @(
+            'id', 'name', 'converted_organization_id', 'created_at', 'updated_at'
+        )
+        sales_leads = @('customer_lead_company_id')
+        sales_deals = @('customer_lead_company_id')
+    }
+    '20261210_sales_vehicle_stock_requirements.sql' = [ordered]@{
+        sales_leads = @('cellphone', 'landline')
+        sales_deals = @('vehicle_count')
+        stock_items = @('id', 'name', 'sku', 'unit', 'quantity_on_hand')
+        sales_deal_stock_allocations = @(
+            'id', 'deal_id', 'stock_item_id', 'quantity', 'created_at'
+        )
+    }
+    '20261210_salesdesk_workflow_corrections.sql' = [ordered]@{
+        sales_deals = @('label')
+        sales_leads = @('vehicle_count_estimate', 'notes')
+    }
     '20260926_knowledge_base_articles.sql (KBA prerequisite)' = [ordered]@{
         knowledge_base_articles = @(
             'id', 'title', 'summary', 'content', 'tags', 'status', 'source_ticket_id',
@@ -169,22 +188,30 @@ $requirements = [ordered]@{
     }
 }
 
+$nullableRequirements = [ordered]@{
+    '20261209_sales_customer_lead_companies.sql' = [ordered]@{
+        sales_deals = @('organization_id')
+        sales_activities = @('organization_id')
+    }
+}
+
 $catalogQuery = @'
-SELECT table_name || '|' || column_name
+SELECT table_name || '|' || column_name || '|' || is_nullable
 FROM information_schema.columns
 WHERE table_schema = 'public'
 ORDER BY table_name, ordinal_position;
 '@
 
 $actualColumns = @{}
+$actualNullability = @{}
 foreach ($line in (Invoke-ReadOnlyPsql -Query $catalogQuery)) {
     $value = ([string]$line).Trim()
     if (-not $value) {
         continue
     }
 
-    $parts = $value -split '\|', 2
-    if ($parts.Count -ne 2) {
+    $parts = $value -split '\|', 3
+    if ($parts.Count -ne 3) {
         throw "Unexpected PostgreSQL catalog output: $value"
     }
 
@@ -192,8 +219,10 @@ foreach ($line in (Invoke-ReadOnlyPsql -Query $catalogQuery)) {
     $columnName = $parts[1]
     if (-not $actualColumns.ContainsKey($tableName)) {
         $actualColumns[$tableName] = @{}
+        $actualNullability[$tableName] = @{}
     }
     $actualColumns[$tableName][$columnName] = $true
+    $actualNullability[$tableName][$columnName] = $parts[2] -eq 'YES'
 }
 
 Write-Host ''
@@ -208,6 +237,19 @@ foreach ($migration in $requirements.Keys) {
                 -not $actualColumns[$tableName].ContainsKey($columnName)
             ) {
                 $missing += "public.$tableName.$columnName"
+            }
+        }
+        if ($nullableRequirements.Contains($migration)) {
+            foreach ($tableName in $nullableRequirements[$migration].Keys) {
+                foreach ($columnName in $nullableRequirements[$migration][$tableName]) {
+                    if (
+                        -not $actualNullability.ContainsKey($tableName) -or
+                        -not $actualNullability[$tableName].ContainsKey($columnName) -or
+                        -not $actualNullability[$tableName][$columnName]
+                    ) {
+                        $missing += "public.$tableName.$columnName (must allow NULL)"
+                    }
+                }
             }
         }
     }
@@ -263,4 +305,4 @@ if ($missingCount -gt 0) {
     exit 1
 }
 
-Write-Host 'All required tables and columns are present. This check does not validate indexes, constraints, triggers, or app behavior.'
+Write-Host 'All required tables, columns, and nullability checks are present. This check does not validate indexes, constraints, triggers, or app behavior.'

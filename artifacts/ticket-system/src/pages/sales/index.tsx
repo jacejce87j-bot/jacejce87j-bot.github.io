@@ -346,7 +346,7 @@ export default function SalesDesk() {
   const { user } = useSupportUser();
   const { toast } = useToast();
   const leadership = user?.role === "admin" || user?.role === "supervisor";
-  const salesperson = Boolean(user?.isSalesperson);
+  const salesperson = user?.role === "agent" && user.isSalesperson === true;
   const section = location.split("/")[2] || "overview";
   const [period, setPeriod] = useState<GoalPeriod>("monthly");
   const [calendarMonth, setCalendarMonth] = useState(getSastMonthKey);
@@ -1794,7 +1794,7 @@ export default function SalesDesk() {
           <Card>
             <CardHeader><CardTitle>How SalesDesk access and records work</CardTitle><p className="text-sm text-muted-foreground">Rules enforced by the API; this page is an at-a-glance reference.</p></CardHeader>
             <CardContent className="grid gap-4 md:grid-cols-2">
-              <Rule title="Account access">Sales accounts remain Agent accounts and are enabled by an explicit salesperson flag. They see only SalesDesk pages and only their own CRM records.</Rule>
+              <Rule title="Account access">Salesperson Agents see only Leads, Deals, activities, and goals owned by their Agent profile; creating a record does not grant visibility to records owned by someone else. Admins and Supervisors can view CRM data across all salespeople. An Admin's own sales records remain private from salesperson Agents when owned by the Admin's Agent profile.</Rule>
               <Rule title="Deal ownership">Salesperson ownership is resolved from the signed-in account. Admins and Supervisors can assign a deal to an active salesperson; creator and owner are stored separately.</Rule>
               <Rule title="Stage history">Forward stage changes need no note. Moving backward needs a correction note. Won/Lost deals can only be reopened to an active stage by an Admin or Supervisor with a reason.</Rule>
               <Rule title="Assignment history">Reassignment is separate from stage history and requires a reason. Archived-owner deals are read-only until reassigned.</Rule>

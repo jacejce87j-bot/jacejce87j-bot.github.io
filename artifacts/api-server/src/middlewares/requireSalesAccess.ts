@@ -1,11 +1,15 @@
 import type { NextFunction, Request, Response } from "express";
 
+function isSalesOnlyAccount(req: Request) {
+  return req.user?.role === "agent" && req.isSalesperson === true;
+}
+
 export function requireSalesAccess(req: Request, res: Response, next: NextFunction) {
   if (!req.isAuthenticated?.()) {
     return res.status(401).json({ error: "Authentication required." });
   }
 
-  if (req.user?.role === "admin" || req.user?.role === "supervisor" || req.isSalesperson) {
+  if (req.user?.role === "admin" || req.user?.role === "supervisor" || isSalesOnlyAccount(req)) {
     return next();
   }
 
@@ -13,7 +17,7 @@ export function requireSalesAccess(req: Request, res: Response, next: NextFuncti
 }
 
 export function restrictSalespersonToSales(req: Request, res: Response, next: NextFunction) {
-  if (req.isSalesperson) {
+  if (isSalesOnlyAccount(req)) {
     return res.status(403).json({ error: "This account can only access the SalesDesk." });
   }
 

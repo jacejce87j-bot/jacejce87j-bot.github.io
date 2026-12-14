@@ -34,13 +34,48 @@ type MailMessage = {
   receivedAt: string | null;
 };
 type MailTemplate = { id: number; name: string; subject: string; bodyText: string };
+type MailAccountStatus = {
+  hasSalespersonProfile: boolean;
+  mailboxConfigured: boolean;
+  emailAddress: string | null;
+  smtpUsername: string | null;
+  imapUsername: string | null;
+  smtpConfigured: boolean;
+  imapConfigured: boolean;
+  smtpServerConfigured: boolean;
+  imapServerConfigured: boolean;
+  encryptionConfigured: boolean;
+  imapMailbox: string | null;
+};
 
 type Stage = string;
 type StageKind = "active" | "won" | "lost";
 type GoalPeriod = "weekly" | "monthly" | "quarterly";
 type Organization = { id: number; name: string; isArchived?: boolean };
 type SalesAgent = { id: number; name: string; email: string };
-type StockItem = { id: number; name: string; sku: string | null; unit: string; quantityOnHand: number };
+type StockItem = {
+  id: number;
+  name: string;
+  sku: string | null;
+  unit: string;
+  quantityOnHand: number;
+  category?: string;
+  unitPriceExclVat?: number | null;
+  priceStatus?: "fixed" | "on_request" | "not_listed";
+};
+type CrmStockItem = {
+  id: number;
+  code: string;
+  name: string;
+  category: string;
+  itemType: "physical" | "service" | "recurring" | "data";
+  unit: string;
+  quantityOnHand: number;
+  unitPriceExclVat: number | null;
+  priceStatus: "fixed" | "on_request" | "not_listed";
+  currency: string;
+  isDiscontinued: boolean;
+};
 type StockAllocationDraft = { stockItemId: string; quantity: string };
 type PipelineStage = {
   id: number;
@@ -68,7 +103,7 @@ type Deal = {
   pipelineId: number;
   pipelineStageId: number;
   vehicleCount: number;
-  stockAllocations: { stockItemId: number; quantity: number; name: string; sku: string | null; unit: string }[];
+  stockAllocations: { stockItemId: number; quantity: number; name: string; sku: string | null; unit: string; stockSource?: "legacy" | "crm" }[];
   stageRottingDays: number | null;
   stageEnteredAt: string;
   pipeline: { id: number; name: string; isArchived: boolean } | null;
@@ -271,6 +306,17 @@ function money(value: number) {
   return new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR", maximumFractionDigits: 0 }).format(value);
 }
 
+function priceExclVat(item: Pick<CrmStockItem, "unitPriceExclVat" | "priceStatus">) {
+  if (item.priceStatus === "on_request") return "Price on request";
+  if (item.priceStatus === "not_listed" || item.unitPriceExclVat === null) return "Not listed";
+  return new Intl.NumberFormat("en-ZA", {
+    style: "currency",
+    currency: "ZAR",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(item.unitPriceExclVat);
+}
+
 function dateLabel(value: string | null | undefined) {
   if (!value) return "Not set";
   const date = new Date(value);
@@ -395,6 +441,9 @@ export default function SalesDesk() {
   const [mailFolder, setMailFolder] = useState<"inbox" | "sent" | "draft">("inbox");
   const [composeOpen, setComposeOpen] = useState(false);
   const [mailForm, setMailForm] = useState({ to: "", cc: "", subject: "", textBody: "", dealId: "", leadId: "", organizationId: "" });
+  const [mailAccountForm, setMailAccountForm] = useState({ emailAddress: "", smtpUsername: "", smtpPassword: "", imapUsername: "", imapPassword: "" });
+  const [stockAdjustItem, setStockAdjustItem] = useState<CrmStockItem | null>(null);
+  const [stockAdjustForm, setStockAdjustForm] = useState({ quantityDelta: "", reason: "" });
 
   const optionsQuery = useQuery({
     queryKey: ["/api/sales/options"],
@@ -451,18 +500,34 @@ export default function SalesDesk() {
     enabled: Boolean(selectedLead),
   });
   const mailStatusQuery = useQuery({
-    queryKey: ["/api/sales/mail/status"],
-    queryFn: () => request<{ data: { smtpConfigured: boolean; imapConfigured: boolean; smtpFrom: string | null; imapMailbox: string | null } }>("/api/sales/mail/status"),
+    queryKey: ["/api/sales/mail/status", user?.id],
+    queryFn: () => request<{ data: MailAccountStatus }>("/api/sales/mail/status"),
   });
   const mailMessagesQuery = useQuery({
-    queryKey: ["/api/sales/mail/messages", mailFolder],
+    queryKey: ["/api/sales/mail/messages", user?.id, mailFolder],
     queryFn: () => request<{ data: MailMessage[] }>(`/api/sales/mail/messages?folder=${mailFolder}`),
-    enabled: section === "mail",
+    enabled: section === "mail" && Boolean(mailStatusQuery.data?.data.mailboxConfigured),
   });
   const mailTemplatesQuery = useQuery({
     queryKey: ["/api/sales/mail/templates"],
     queryFn: () => request<{ data: MailTemplate[] }>("/api/sales/mail/templates"),
   });
+  const crmStockQuery = useQuery({
+    queryKey: ["/api/sales/crm-stock"],
+    queryFn: () => request<{ data: CrmStockItem[] }>("/api/sales/crm-stock"),
+    enabled: section === "stock",
+  });
+  useEffect(() => {
+    const account = mailStatusQuery.data?.data;
+    if (account) {
+      setMailAccountForm((current) => ({
+        ...current,
+        emailAddress: account.emailAddress ?? "",
+        smtpUsername: account.smtpUsername ?? "",
+        imapUsername: account.imapUsername ?? "",
+      }));
+    }
+  }, [mailStatusQuery.data]);
   const dealDetailQuery = useQuery({
     queryKey: ["/api/sales/deals", detailsDeal?.id, "detail"],
     queryFn: () => request<{ data: DealDetail }>(`/api/sales/deals/${detailsDeal!.id}/detail`),
@@ -520,7 +585,7 @@ export default function SalesDesk() {
     && (salesperson || Boolean(activityForm.salespersonAgentId))
     && Boolean(activityForm.nextStep.trim()) === Boolean(activityForm.nextStepDueAt)
     && (!activityRequiresFollowUp || Boolean(activityForm.nextStep.trim()));
-  const isBusy = [optionsQuery, pipelinesQuery, overviewQuery, dealsQuery, leadsQuery, activitiesQuery, goalsQuery, calendarQuery, reportsQuery].some((query) => query.isLoading);
+  const isBusy = [optionsQuery, pipelinesQuery, overviewQuery, dealsQuery, leadsQuery, activitiesQuery, goalsQuery, calendarQuery, reportsQuery, crmStockQuery].some((query) => query.isLoading);
   const queryError = [
     optionsQuery.error,
     pipelinesQuery.error,
@@ -531,6 +596,7 @@ export default function SalesDesk() {
     goalsQuery.error,
     calendarQuery.error,
     reportsQuery.error,
+    section === "stock" ? crmStockQuery.error : null,
   ].find((error): error is Error => error instanceof Error);
 
   const invalidateSales = async () => {
@@ -544,6 +610,10 @@ export default function SalesDesk() {
       queryClient.invalidateQueries({ queryKey: ["/api/sales/goals"] }),
       queryClient.invalidateQueries({ queryKey: ["/api/sales/overview"] }),
       queryClient.invalidateQueries({ queryKey: ["/api/sales/reports"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/sales/mail/status"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/sales/mail/messages"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/sales/crm-stock"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/sales/options"] }),
     ]);
   };
   const mutation = useMutation({
@@ -614,6 +684,45 @@ export default function SalesDesk() {
       path: "/api/sales/mail/sync",
       method: "POST",
       successTitle: "Mailbox synced",
+    });
+  };
+
+  const saveMailAccount = (event: React.FormEvent) => {
+    event.preventDefault();
+    mutation.mutate({
+      path: "/api/sales/mail/account",
+      method: "PUT",
+      data: mailAccountForm,
+      successTitle: "Personal mailbox settings saved",
+    }, {
+      onSuccess: () => setMailAccountForm((current) => ({ ...current, smtpPassword: "", imapPassword: "" })),
+    });
+  };
+
+  const disconnectMailAccount = () => {
+    mutation.mutate({
+      path: "/api/sales/mail/account",
+      method: "DELETE",
+      successTitle: "Personal mailbox disconnected",
+    }, {
+      onSuccess: () => setMailAccountForm({ emailAddress: "", smtpUsername: "", smtpPassword: "", imapUsername: "", imapPassword: "" }),
+    });
+  };
+
+  const adjustCrmStock = (event: React.FormEvent) => {
+    event.preventDefault();
+    const quantityDelta = Number(stockAdjustForm.quantityDelta);
+    if (!stockAdjustItem || !Number.isSafeInteger(quantityDelta) || quantityDelta === 0 || !stockAdjustForm.reason.trim()) return;
+    mutation.mutate({
+      path: `/api/sales/crm-stock/items/${stockAdjustItem.id}/adjust`,
+      method: "POST",
+      data: { quantityDelta, reason: stockAdjustForm.reason.trim() },
+      successTitle: "CRM stock updated",
+    }, {
+      onSuccess: () => {
+        setStockAdjustItem(null);
+        setStockAdjustForm({ quantityDelta: "", reason: "" });
+      },
     });
   };
 
@@ -1095,6 +1204,7 @@ export default function SalesDesk() {
     pipeline: "Deal pipeline",
     leads: "Leads inbox",
     deals: "Deals list",
+    stock: "CRM stock and pricing",
     activities: "Sales activities",
     calendar: "Follow-up calendar",
     mail: "CRM mail",
@@ -1428,6 +1538,110 @@ export default function SalesDesk() {
           </Card>
         )}
 
+        {section === "stock" && (
+          <div className="space-y-6">
+            <Card>
+              <CardHeader>
+                <CardTitle>CRM stock & price list</CardTitle>
+                <p className="text-sm text-muted-foreground">
+                  Independent CRM catalog imported from the 2026 Orion price list. Existing SupportDesk stock and balances are not shared. Physical item balances start at zero; services, monthly charges, and data fees are listed for pricing only.
+                </p>
+              </CardHeader>
+              <CardContent>
+                {crmStockQuery.data?.data.length ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[900px] border-collapse text-sm">
+                      <thead>
+                        <tr className="border-b text-left text-muted-foreground">
+                          <th className="p-3 font-medium">Code</th>
+                          <th className="p-3 font-medium">Description</th>
+                          <th className="p-3 font-medium">Category</th>
+                          <th className="p-3 font-medium">Type</th>
+                          <th className="p-3 text-right font-medium">On hand</th>
+                          <th className="p-3 text-right font-medium">Unit price excl. VAT</th>
+                          <th className="p-3 font-medium">Status</th>
+                          <th className="p-3 text-right font-medium">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {crmStockQuery.data.data.map((item) => (
+                          <tr key={item.id} className="border-b last:border-0">
+                            <td className="p-3 font-mono text-xs">{item.code}</td>
+                            <td className="p-3 font-medium">{item.name}</td>
+                            <td className="p-3">{item.category}</td>
+                            <td className="p-3 capitalize">{item.itemType}</td>
+                            <td className="p-3 text-right tabular-nums">
+                              {item.itemType === "physical" && !item.isDiscontinued ? `${item.quantityOnHand} ${item.unit}` : "—"}
+                            </td>
+                            <td className="p-3 text-right tabular-nums">{priceExclVat(item)}</td>
+                            <td className="p-3">
+                              <Badge variant={item.isDiscontinued ? "destructive" : "secondary"}>
+                                {item.isDiscontinued ? "Discontinued" : item.priceStatus === "on_request" ? "Price on request" : item.priceStatus === "not_listed" ? "Price not listed" : "Active"}
+                              </Badge>
+                            </td>
+                            <td className="p-3 text-right">
+                              {item.itemType === "physical" && !item.isDiscontinued ? (
+                                <Button type="button" variant="outline" size="sm" onClick={() => {
+                                  setStockAdjustItem(item);
+                                  setStockAdjustForm({ quantityDelta: "", reason: "" });
+                                }}>Adjust</Button>
+                              ) : "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <Empty>{crmStockQuery.isLoading ? "Loading CRM stock catalog…" : "No CRM stock items were found."}</Empty>
+                )}
+              </CardContent>
+            </Card>
+
+            <Dialog open={Boolean(stockAdjustItem)} onOpenChange={(open) => {
+              if (!open) setStockAdjustItem(null);
+            }}>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Adjust CRM stock</DialogTitle>
+                  <DialogDescription>
+                    {stockAdjustItem ? `${stockAdjustItem.code} · ${stockAdjustItem.name} · current balance ${stockAdjustItem.quantityOnHand}` : ""}
+                  </DialogDescription>
+                </DialogHeader>
+                <form className="space-y-4" onSubmit={adjustCrmStock}>
+                  <div className="space-y-2">
+                    <Label htmlFor="crm-stock-quantity-delta">Quantity change</Label>
+                    <Input
+                      id="crm-stock-quantity-delta"
+                      type="number"
+                      step="1"
+                      required
+                      placeholder="Positive to add, negative to remove"
+                      value={stockAdjustForm.quantityDelta}
+                      onChange={(event) => setStockAdjustForm({ ...stockAdjustForm, quantityDelta: event.target.value })}
+                    />
+                    <p className="text-xs text-muted-foreground">The balance cannot go below zero. This change and its reason are recorded in CRM stock history.</p>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="crm-stock-adjustment-reason">Reason</Label>
+                    <Textarea
+                      id="crm-stock-adjustment-reason"
+                      required
+                      maxLength={500}
+                      value={stockAdjustForm.reason}
+                      onChange={(event) => setStockAdjustForm({ ...stockAdjustForm, reason: event.target.value })}
+                    />
+                  </div>
+                  <DialogFooter>
+                    <Button type="button" variant="outline" onClick={() => setStockAdjustItem(null)}>Cancel</Button>
+                    <Button type="submit" disabled={mutation.isPending || !Number.isSafeInteger(Number(stockAdjustForm.quantityDelta)) || Number(stockAdjustForm.quantityDelta) === 0 || !stockAdjustForm.reason.trim()}>Save adjustment</Button>
+                  </DialogFooter>
+                </form>
+              </DialogContent>
+            </Dialog>
+          </div>
+        )}
+
         {section === "activities" && (
           <div className="grid gap-6 xl:grid-cols-[minmax(0,1.3fr)_minmax(320px,0.7fr)]">
             <Card>
@@ -1469,12 +1683,49 @@ export default function SalesDesk() {
         {section === "mail" && (
           <div className="space-y-6">
             <Card>
+              <CardHeader>
+                <CardTitle>Personal mailbox</CardTitle>
+                <p className="text-sm text-muted-foreground">
+                  Each Agent connects their own Orion mailbox. CRM Mail reads and sends as that mailbox; it does not move or delete messages in Orion webmail or Outlook.
+                </p>
+              </CardHeader>
+              <CardContent>
+                {!mailStatusQuery.data?.data.hasSalespersonProfile ? (
+                  <p className="text-sm text-muted-foreground">An active SalesDesk Agent profile is required to connect a personal mailbox.</p>
+                ) : (
+                  <form className="space-y-4" onSubmit={saveMailAccount}>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="space-y-2"><Label>Mailbox email address</Label><Input type="email" required autoComplete="email" value={mailAccountForm.emailAddress} onChange={(event) => setMailAccountForm({ ...mailAccountForm, emailAddress: event.target.value })} /></div>
+                      <div className="space-y-2"><Label>SMTP username</Label><Input required autoComplete="username" value={mailAccountForm.smtpUsername} onChange={(event) => setMailAccountForm({ ...mailAccountForm, smtpUsername: event.target.value })} /></div>
+                      <div className="space-y-2"><Label>SMTP password or app password</Label><Input type="password" required autoComplete="new-password" value={mailAccountForm.smtpPassword} onChange={(event) => setMailAccountForm({ ...mailAccountForm, smtpPassword: event.target.value })} /></div>
+                      <div className="space-y-2"><Label>IMAP username</Label><Input required autoComplete="username" value={mailAccountForm.imapUsername} onChange={(event) => setMailAccountForm({ ...mailAccountForm, imapUsername: event.target.value })} /></div>
+                      <div className="space-y-2"><Label>IMAP password or app password</Label><Input type="password" required autoComplete="new-password" value={mailAccountForm.imapPassword} onChange={(event) => setMailAccountForm({ ...mailAccountForm, imapPassword: event.target.value })} /></div>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Passwords are stored encrypted and never shown again. Re-enter both passwords when changing mailbox settings.
+                      {mailStatusQuery.data.data.mailboxConfigured && " Existing messages remain with this Agent if the mailbox is disconnected."}
+                    </p>
+                    {(!mailStatusQuery.data.data.smtpServerConfigured || !mailStatusQuery.data.data.imapServerConfigured || !mailStatusQuery.data.data.encryptionConfigured) && (
+                      <p role="status" className="text-sm text-amber-700">The administrator must configure CRM SMTP/IMAP server settings and the credential encryption key before a mailbox can be saved.</p>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="submit" disabled={mutation.isPending || !mailStatusQuery.data.data.smtpServerConfigured || !mailStatusQuery.data.data.imapServerConfigured || !mailStatusQuery.data.data.encryptionConfigured}>
+                        {mailStatusQuery.data.data.mailboxConfigured ? "Update mailbox settings" : "Save mailbox settings"}
+                      </Button>
+                      {mailStatusQuery.data.data.mailboxConfigured && <Button type="button" variant="outline" onClick={disconnectMailAccount} disabled={mutation.isPending}>Disconnect mailbox</Button>}
+                    </div>
+                  </form>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card>
               <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
                 <div>
                   <CardTitle>CRM Mail</CardTitle>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    {mailStatusQuery.data?.data.smtpFrom ? `From ${mailStatusQuery.data.data.smtpFrom}` : "SMTP not configured"}
-                    {mailStatusQuery.data?.data.imapMailbox ? ` · Inbox ${mailStatusQuery.data.data.imapMailbox}` : " · IMAP not configured"}
+                    {mailStatusQuery.data?.data.emailAddress ? `Mailbox configured as ${mailStatusQuery.data.data.emailAddress}` : "No personal mailbox configured"}
+                    {mailStatusQuery.data?.data.imapMailbox ? ` · Folder ${mailStatusQuery.data.data.imapMailbox}` : ""}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -1483,6 +1734,9 @@ export default function SalesDesk() {
                 </div>
               </CardHeader>
               <CardContent>
+                {!mailStatusQuery.data?.data.mailboxConfigured ? (
+                  <p className="text-sm text-muted-foreground">Connect your personal mailbox above to view or send CRM email.</p>
+                ) : (
                 <div className="mb-4 flex gap-2">
                   {(["inbox", "sent", "draft"] as const).map((folder) => (
                     <Button key={folder} type="button" variant={mailFolder === folder ? "default" : "outline"} onClick={() => setMailFolder(folder)}>
@@ -1490,6 +1744,7 @@ export default function SalesDesk() {
                     </Button>
                   ))}
                 </div>
+                )}
                 <div className="space-y-3">
                   {mailMessagesQuery.data?.data.map((message) => (
                     <div key={message.id} className={`rounded-md border p-4 ${message.folder === "inbox" && !message.isRead ? "border-primary/40 bg-primary/5" : ""}`}>
@@ -1860,7 +2115,7 @@ export default function SalesDesk() {
               <section className="space-y-2">
                 <h3 className="font-semibold">Stock requirements</h3>
                 {dealDetailQuery.data.data.stockAllocations.length
-                  ? <ul className="space-y-1 text-sm">{dealDetailQuery.data.data.stockAllocations.map((allocation) => <li key={allocation.stockItemId}>{allocation.name}{allocation.sku ? ` (${allocation.sku})` : ""}: {allocation.quantity} {allocation.unit}</li>)}</ul>
+                  ? <ul className="space-y-1 text-sm">{dealDetailQuery.data.data.stockAllocations.map((allocation) => <li key={`${allocation.stockSource ?? "legacy"}-${allocation.stockItemId}`}>{allocation.name}{allocation.sku ? ` (${allocation.sku})` : ""}: {allocation.quantity} {allocation.unit}</li>)}</ul>
                   : <p className="text-sm text-muted-foreground">No stock items recorded for this deal.</p>}
                 <p className="text-xs text-muted-foreground">These are deal requirements only; on-hand stock is unchanged.</p>
                 <p className="text-xs text-muted-foreground">Inventory is intended to deduct when the formal customer invoice is issued, not when a deal enters the Invoice pipeline stage. Invoice stock posting is not yet implemented in SalesDesk.</p>

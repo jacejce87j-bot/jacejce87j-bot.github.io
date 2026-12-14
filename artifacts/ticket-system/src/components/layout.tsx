@@ -126,6 +126,7 @@ export function AppLayout({ children }: LayoutProps) {
       { href: "/sales/pipeline", label: "Pipeline", icon: TrendingUp },
       { href: "/sales/leads", label: "Leads", icon: UserPlus },
       { href: "/sales/deals", label: "Deals", icon: ClipboardList },
+      { href: "/sales/stock", label: "Stock & pricing", icon: Boxes },
       { href: "/sales/activities", label: "Activities", icon: ClipboardList },
       { href: "/sales/calendar", label: "Calendar", icon: CalendarDays },
       { href: "/sales/goals", label: "Goals", icon: CalendarDays },

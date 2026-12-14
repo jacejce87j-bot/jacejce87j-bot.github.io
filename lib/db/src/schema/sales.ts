@@ -25,6 +25,8 @@ export type SalesDealStage = string;
 export type SalesActivityType = "call" | "meeting" | "email" | "whatsapp" | "site_visit" | "follow_up" | "quote_sent";
 export type SalesGoalPeriod = "weekly" | "monthly" | "quarterly";
 export type SalesPipelineStageKind = "active" | "won" | "lost";
+export type SalesCrmStockItemType = "physical" | "service" | "recurring" | "data";
+export type SalesCrmPriceStatus = "fixed" | "on_request" | "not_listed";
 
 export const salesCustomerLeadCompaniesTable = pgTable(
   "sales_customer_lead_companies",
@@ -133,6 +135,65 @@ export const salesDealStockAllocationsTable = pgTable(
     check("sales_deal_stock_allocation_quantity_positive", sql`${table.quantity} > 0`),
     unique("sales_deal_stock_allocation_deal_item_unique").on(table.dealId, table.stockItemId),
     index("sales_deal_stock_allocations_deal_idx").on(table.dealId),
+  ],
+);
+
+export const salesCrmStockItemsTable = pgTable(
+  "sales_crm_stock_items",
+  {
+    id: serial("id").primaryKey(),
+    code: text("code").notNull(),
+    name: text("name").notNull(),
+    category: text("category").notNull(),
+    itemType: text("item_type").$type<SalesCrmStockItemType>().notNull(),
+    unit: text("unit").notNull().default("units"),
+    quantityOnHand: integer("quantity_on_hand").notNull().default(0),
+    unitPriceExclVat: numeric("unit_price_excl_vat", { precision: 12, scale: 2, mode: "number" }),
+    priceStatus: text("price_status").$type<SalesCrmPriceStatus>().notNull(),
+    currency: text("currency").notNull().default("ZAR"),
+    isDiscontinued: boolean("is_discontinued").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("sales_crm_stock_item_type_valid", sql`${table.itemType} in ('physical','service','recurring','data')`),
+    check("sales_crm_stock_price_status_valid", sql`${table.priceStatus} in ('fixed','on_request','not_listed')`),
+    check("sales_crm_stock_price_value_valid", sql`(${table.priceStatus} = 'fixed' and ${table.unitPriceExclVat} is not null and ${table.unitPriceExclVat} >= 0) or (${table.priceStatus} <> 'fixed' and ${table.unitPriceExclVat} is null)`),
+    check("sales_crm_stock_quantity_valid", sql`${table.quantityOnHand} between 0 and 1000000`),
+    unique("sales_crm_stock_items_code_unique").on(table.code),
+    index("sales_crm_stock_items_category_code_idx").on(table.category, table.code),
+  ],
+);
+
+export const salesCrmDealStockAllocationsTable = pgTable(
+  "sales_crm_deal_stock_allocations",
+  {
+    id: serial("id").primaryKey(),
+    dealId: integer("deal_id").notNull().references(() => salesDealsTable.id, { onDelete: "cascade" }),
+    stockItemId: integer("stock_item_id").notNull().references(() => salesCrmStockItemsTable.id, { onDelete: "restrict" }),
+    quantity: integer("quantity").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("sales_crm_deal_stock_allocation_quantity_positive", sql`${table.quantity} > 0`),
+    unique("sales_crm_deal_stock_allocation_deal_item_unique").on(table.dealId, table.stockItemId),
+    index("sales_crm_deal_stock_allocations_deal_idx").on(table.dealId),
+  ],
+);
+
+export const salesCrmStockMovementsTable = pgTable(
+  "sales_crm_stock_movements",
+  {
+    id: serial("id").primaryKey(),
+    stockItemId: integer("stock_item_id").notNull().references(() => salesCrmStockItemsTable.id, { onDelete: "restrict" }),
+    quantityDelta: integer("quantity_delta").notNull(),
+    reason: text("reason").notNull(),
+    recordedByUserId: varchar("recorded_by_user_id").references(() => usersTable.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("sales_crm_stock_movement_quantity_nonzero", sql`${table.quantityDelta} <> 0`),
+    index("sales_crm_stock_movements_item_created_idx").on(table.stockItemId, table.createdAt),
   ],
 );
 
@@ -345,6 +406,7 @@ export const salesMailMessagesTable = pgTable(
   "sales_mail_messages",
   {
     id: serial("id").primaryKey(),
+    mailboxAgentId: integer("mailbox_agent_id").references(() => agentsTable.id, { onDelete: "set null" }),
     externalId: text("external_id"),
     threadId: text("thread_id"),
     inReplyTo: text("in_reply_to"),
@@ -371,9 +433,30 @@ export const salesMailMessagesTable = pgTable(
     check("sales_mail_folder_valid", sql`${table.folder} in ('inbox','sent','draft')`),
     check("sales_mail_direction_valid", sql`${table.direction} in ('inbound','outbound')`),
     uniqueIndex("sales_mail_external_id_idx").on(table.externalId),
+    index("sales_mail_owner_folder_received_idx").on(table.mailboxAgentId, table.folder, table.receivedAt),
+    index("sales_mail_owner_folder_sent_idx").on(table.mailboxAgentId, table.folder, table.sentAt),
     index("sales_mail_folder_received_idx").on(table.folder, table.receivedAt),
     index("sales_mail_folder_sent_idx").on(table.folder, table.sentAt),
     index("sales_mail_deal_idx").on(table.dealId),
     index("sales_mail_lead_idx").on(table.leadId),
+  ],
+);
+
+export const salesMailAccountsTable = pgTable(
+  "sales_mail_accounts",
+  {
+    id: serial("id").primaryKey(),
+    agentId: integer("agent_id").notNull().references(() => agentsTable.id, { onDelete: "cascade" }),
+    emailAddress: text("email_address").notNull(),
+    smtpUsername: text("smtp_username").notNull(),
+    smtpPasswordEncrypted: text("smtp_password_encrypted").notNull(),
+    imapUsername: text("imap_username").notNull(),
+    imapPasswordEncrypted: text("imap_password_encrypted").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("sales_mail_accounts_agent_unique").on(table.agentId),
+    uniqueIndex("sales_mail_accounts_email_normalized_idx").on(sql`lower(btrim(${table.emailAddress}))`),
   ],
 );

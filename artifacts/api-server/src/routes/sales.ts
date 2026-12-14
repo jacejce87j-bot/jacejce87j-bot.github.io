@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import {
   and,
@@ -25,6 +25,11 @@ import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import nodemailer from "nodemailer";
 import {
+  decryptCrmMailCredential,
+  encryptCrmMailCredential,
+  isCrmMailCredentialEncryptionConfigured,
+} from "../lib/crm-mail-credentials";
+import {
   agentsTable,
   contactsTable,
   db,
@@ -34,12 +39,16 @@ import {
   salesDealCustomFieldValuesTable,
   salesActivitiesTable,
   salesDealAssignmentHistoryTable,
+  salesCrmDealStockAllocationsTable,
+  salesCrmStockItemsTable,
+  salesCrmStockMovementsTable,
   salesDealsTable,
   salesDealStockAllocationsTable,
   salesDealStageHistoryTable,
   salesGoalsTable,
   salesLeadActivitiesTable,
   salesLeadsTable,
+  salesMailAccountsTable,
   salesMailMessagesTable,
   salesMailTemplatesTable,
   salesPipelineStagesTable,
@@ -206,6 +215,19 @@ const mailTemplateSchema = z.object({
   name: z.string().trim().min(1).max(120),
   subject: z.string().trim().min(1).max(500),
   bodyText: z.string().trim().min(1).max(100_000),
+}).strict();
+
+const mailAccountSchema = z.object({
+  emailAddress: z.string().trim().email().max(320),
+  smtpUsername: z.string().trim().min(1).max(320),
+  smtpPassword: z.string().min(1).max(4096),
+  imapUsername: z.string().trim().min(1).max(320),
+  imapPassword: z.string().min(1).max(4096),
+}).strict();
+
+const crmStockAdjustmentSchema = z.object({
+  quantityDelta: z.number().int().min(-1_000_000).max(1_000_000).refine((value) => value !== 0),
+  reason: z.string().trim().min(1).max(500),
 }).strict();
 
 const createGoalSchema = z.object({
@@ -407,7 +429,7 @@ async function serializeDeals(rows: Array<typeof salesDealsTable.$inferSelect>) 
   const dealIds = rows.map((row) => row.id);
   const pipelineIds = [...new Set(rows.map((row) => row.pipelineId))];
   const stageIds = [...new Set(rows.map((row) => row.pipelineStageId))];
-  const [orgs, customerLeadCompanies, contacts, owners, creators, pipelines, pipelineStages, lastActivityStats, upcomingFollowUps, stageHistory, stockAllocations] = await Promise.all([
+  const [orgs, customerLeadCompanies, contacts, owners, creators, pipelines, pipelineStages, lastActivityStats, upcomingFollowUps, stageHistory, legacyStockAllocations, crmStockAllocations] = await Promise.all([
     orgIds.length
       ? db.select({ id: organizationsTable.id, name: organizationsTable.name, isArchived: organizationsTable.isArchived })
         .from(organizationsTable).where(inArray(organizationsTable.id, orgIds))
@@ -465,7 +487,22 @@ async function serializeDeals(rows: Array<typeof salesDealsTable.$inferSelect>) 
       .innerJoin(stockItemsTable, eq(salesDealStockAllocationsTable.stockItemId, stockItemsTable.id))
       .where(inArray(salesDealStockAllocationsTable.dealId, dealIds))
       .orderBy(asc(salesDealStockAllocationsTable.id)),
+    db.select({
+      dealId: salesCrmDealStockAllocationsTable.dealId,
+      stockItemId: salesCrmDealStockAllocationsTable.stockItemId,
+      quantity: salesCrmDealStockAllocationsTable.quantity,
+      name: salesCrmStockItemsTable.name,
+      sku: salesCrmStockItemsTable.code,
+      unit: salesCrmStockItemsTable.unit,
+    }).from(salesCrmDealStockAllocationsTable)
+      .innerJoin(salesCrmStockItemsTable, eq(salesCrmDealStockAllocationsTable.stockItemId, salesCrmStockItemsTable.id))
+      .where(inArray(salesCrmDealStockAllocationsTable.dealId, dealIds))
+      .orderBy(asc(salesCrmDealStockAllocationsTable.id)),
   ]);
+  const stockAllocations = [
+    ...legacyStockAllocations.map((allocation) => ({ ...allocation, stockSource: "legacy" as const })),
+    ...crmStockAllocations.map((allocation) => ({ ...allocation, stockSource: "crm" as const })),
+  ];
   const orgMap = new Map(orgs.map((row) => [row.id, row]));
   const customerLeadCompanyMap = new Map(customerLeadCompanies.map((row) => [row.id, row]));
   const contactMap = new Map(contacts.map((row) => [row.id, row]));
@@ -807,14 +844,72 @@ router.get("/options", async (req, res) => {
         .where(and(eq(agentsTable.isSalesperson, true), eq(agentsTable.isArchived, false)))
         .orderBy(asc(agentsTable.name)),
     db.select({
-      id: stockItemsTable.id,
-      name: stockItemsTable.name,
-      sku: stockItemsTable.sku,
-      unit: stockItemsTable.unit,
-      quantityOnHand: stockItemsTable.quantityOnHand,
-    }).from(stockItemsTable).orderBy(asc(stockItemsTable.name)),
+      id: salesCrmStockItemsTable.id,
+      name: salesCrmStockItemsTable.name,
+      sku: salesCrmStockItemsTable.code,
+      code: salesCrmStockItemsTable.code,
+      category: salesCrmStockItemsTable.category,
+      unit: salesCrmStockItemsTable.unit,
+      quantityOnHand: salesCrmStockItemsTable.quantityOnHand,
+      unitPriceExclVat: salesCrmStockItemsTable.unitPriceExclVat,
+      priceStatus: salesCrmStockItemsTable.priceStatus,
+    }).from(salesCrmStockItemsTable).where(and(
+      eq(salesCrmStockItemsTable.itemType, "physical"),
+      eq(salesCrmStockItemsTable.isDiscontinued, false),
+    )).orderBy(asc(salesCrmStockItemsTable.name)),
   ]);
   res.json({ organizations, customerLeadCompanies, contacts, agents, stockItems });
+});
+
+router.get("/crm-stock", async (_req, res) => {
+  const items = await db.select().from(salesCrmStockItemsTable)
+    .orderBy(asc(salesCrmStockItemsTable.category), asc(salesCrmStockItemsTable.code));
+  res.json({ data: items });
+});
+
+router.post("/crm-stock/items/:id/adjust", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: "Invalid CRM stock item." });
+  const parsed = crmStockAdjustmentSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Enter a non-zero whole-number adjustment and a reason." });
+
+  const result = await db.transaction(async (tx) => {
+    const [item] = await tx.select({
+      id: salesCrmStockItemsTable.id,
+      itemType: salesCrmStockItemsTable.itemType,
+      isDiscontinued: salesCrmStockItemsTable.isDiscontinued,
+      quantityOnHand: salesCrmStockItemsTable.quantityOnHand,
+    }).from(salesCrmStockItemsTable)
+      .where(eq(salesCrmStockItemsTable.id, id))
+      .for("update")
+      .limit(1);
+    if (!item) return { error: "not_found" as const };
+    if (item.itemType !== "physical" || item.isDiscontinued) return { error: "not_stock_item" as const };
+
+    const nextQuantity = item.quantityOnHand + parsed.data.quantityDelta;
+    if (nextQuantity < 0) return { error: "insufficient_stock" as const };
+    if (nextQuantity > 1_000_000) return { error: "quantity_limit" as const };
+
+    const [updated] = await tx.update(salesCrmStockItemsTable)
+      .set({ quantityOnHand: nextQuantity, updatedAt: new Date() })
+      .where(eq(salesCrmStockItemsTable.id, id))
+      .returning();
+    await tx.insert(salesCrmStockMovementsTable).values({
+      stockItemId: id,
+      quantityDelta: parsed.data.quantityDelta,
+      reason: parsed.data.reason,
+      recordedByUserId: actorId(req),
+    });
+    return { data: updated };
+  });
+
+  if ("error" in result) {
+    if (result.error === "not_found") return res.status(404).json({ error: "CRM stock item not found." });
+    if (result.error === "not_stock_item") return res.status(400).json({ error: "Only active physical stock items can be adjusted." });
+    if (result.error === "quantity_limit") return res.status(400).json({ error: "CRM stock quantity cannot exceed 1,000,000." });
+    return res.status(409).json({ error: "The adjustment would make on-hand stock negative." });
+  }
+  res.json({ data: result.data });
 });
 
 router.get("/leads", async (req, res) => {
@@ -1012,8 +1107,12 @@ router.post("/leads/:id/convert", async (req, res) => {
 
     if (parsed.data.stockAllocations.length) {
       const stockItemIds = parsed.data.stockAllocations.map((allocation) => allocation.stockItemId);
-      const stockItems = await tx.select({ id: stockItemsTable.id }).from(stockItemsTable)
-        .where(inArray(stockItemsTable.id, stockItemIds));
+      const stockItems = await tx.select({ id: salesCrmStockItemsTable.id }).from(salesCrmStockItemsTable)
+        .where(and(
+          inArray(salesCrmStockItemsTable.id, stockItemIds),
+          eq(salesCrmStockItemsTable.itemType, "physical"),
+          eq(salesCrmStockItemsTable.isDiscontinued, false),
+        ));
       if (stockItems.length !== stockItemIds.length) return { error: "invalid_stock_item" as const };
     }
 
@@ -1044,7 +1143,7 @@ router.post("/leads/:id/convert", async (req, res) => {
       stage: pipelineStage.stageKey,
     }).returning();
     if (parsed.data.stockAllocations.length) {
-      await tx.insert(salesDealStockAllocationsTable).values(parsed.data.stockAllocations.map((allocation) => ({
+      await tx.insert(salesCrmDealStockAllocationsTable).values(parsed.data.stockAllocations.map((allocation) => ({
         dealId: deal.id,
         stockItemId: allocation.stockItemId,
         quantity: allocation.quantity,
@@ -1417,8 +1516,12 @@ router.post("/deals", async (req, res) => {
   if ("error" in owner) return res.status(400).json({ error: owner.error });
   if (parsed.data.stockAllocations.length) {
     const stockItemIds = parsed.data.stockAllocations.map((allocation) => allocation.stockItemId);
-    const stockItems = await db.select({ id: stockItemsTable.id }).from(stockItemsTable)
-      .where(inArray(stockItemsTable.id, stockItemIds));
+    const stockItems = await db.select({ id: salesCrmStockItemsTable.id }).from(salesCrmStockItemsTable)
+      .where(and(
+        inArray(salesCrmStockItemsTable.id, stockItemIds),
+        eq(salesCrmStockItemsTable.itemType, "physical"),
+        eq(salesCrmStockItemsTable.isDiscontinued, false),
+      ));
     if (stockItems.length !== stockItemIds.length) {
       return res.status(400).json({ error: "Choose stock items that still exist in the stock module." });
     }
@@ -1495,7 +1598,7 @@ router.post("/deals", async (req, res) => {
       stage: pipelineStage.stageKey,
     }).returning();
     if (parsed.data.stockAllocations.length) {
-      await tx.insert(salesDealStockAllocationsTable).values(parsed.data.stockAllocations.map((allocation) => ({
+      await tx.insert(salesCrmDealStockAllocationsTable).values(parsed.data.stockAllocations.map((allocation) => ({
         dealId: created.id,
         stockItemId: allocation.stockItemId,
         quantity: allocation.quantity,
@@ -1742,7 +1845,11 @@ router.post("/deals/import", async (req, res) => {
   const organizationMap = new Map(organizations.map((organization) => [organization.name.toLowerCase(), organization]));
   const stockItemIds = [...new Set(validRows.flatMap(({ data }) => data.stockAllocations.map((allocation) => allocation.stockItemId)))];
   const availableStockItems = stockItemIds.length
-    ? await db.select({ id: stockItemsTable.id }).from(stockItemsTable).where(inArray(stockItemsTable.id, stockItemIds))
+    ? await db.select({ id: salesCrmStockItemsTable.id }).from(salesCrmStockItemsTable).where(and(
+      inArray(salesCrmStockItemsTable.id, stockItemIds),
+      eq(salesCrmStockItemsTable.itemType, "physical"),
+      eq(salesCrmStockItemsTable.isDiscontinued, false),
+    ))
     : [];
   const availableStockItemIds = new Set(availableStockItems.map((item) => item.id));
   const prepared: Array<{
@@ -1817,7 +1924,7 @@ router.post("/deals/import", async (req, res) => {
         expectedCloseDate: item.data.expectedCloseDate ?? null,
         stage: pipelineStage.stageKey,
       }).returning();
-      await tx.insert(salesDealStockAllocationsTable).values(item.data.stockAllocations.map((allocation) => ({
+      await tx.insert(salesCrmDealStockAllocationsTable).values(item.data.stockAllocations.map((allocation) => ({
         dealId: deal.id,
         stockItemId: allocation.stockItemId,
         quantity: allocation.quantity,
@@ -2512,7 +2619,7 @@ router.post("/goals", async (req, res) => {
   }
 });
 
-function crmSmtpConfig() {
+function crmSmtpServerConfig() {
   const host = process.env.CRM_SMTP_HOST?.trim() || process.env.SMTP_HOST?.trim();
   if (!host) return null;
   const port = Number(process.env.CRM_SMTP_PORT || process.env.SMTP_PORT || 587);
@@ -2521,45 +2628,130 @@ function crmSmtpConfig() {
     host,
     port,
     secure: (process.env.CRM_SMTP_SECURE || process.env.SMTP_SECURE || (port === 465 ? "true" : "false")).toLowerCase() === "true",
-    user: process.env.CRM_SMTP_USER?.trim() || process.env.SMTP_USER?.trim(),
-    pass: process.env.CRM_SMTP_PASS || process.env.SMTP_PASS,
-    from: process.env.CRM_EMAIL_FROM?.trim() || process.env.EMAIL_FROM?.trim() || process.env.CRM_SMTP_USER?.trim() || process.env.SMTP_USER?.trim() || "no-reply@oriontracking.co.za",
   };
 }
 
-function crmImapConfig() {
+function crmImapServerConfig() {
   const host = process.env.CRM_IMAP_HOST?.trim();
-  const user = process.env.CRM_IMAP_USER?.trim();
-  const pass = process.env.CRM_IMAP_PASS;
-  if (!host && !user && !pass) return null;
-  if (!host || !user || !pass) return null;
+  if (!host) return null;
   const port = Number(process.env.CRM_IMAP_PORT || 993);
   if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
   return {
     host,
     port,
     secure: (process.env.CRM_IMAP_SECURE || "true").toLowerCase() !== "false",
-    user,
-    pass,
     mailbox: process.env.CRM_IMAP_MAILBOX?.trim() || "INBOX",
   };
 }
 
-router.get("/mail/status", async (_req, res) => {
+function crmMailAgentId(req: Request) {
+  return req.agent && req.agent.isSalesperson && !req.agent.isArchived ? req.agent.id : null;
+}
+
+async function requireCrmMailAccount(req: Request, res: Response) {
+  const agentId = crmMailAgentId(req);
+  if (!agentId) {
+    res.status(403).json({ error: "Connect CRM Mail to an active SalesDesk Agent profile." });
+    return null;
+  }
+  const [account] = await db.select().from(salesMailAccountsTable)
+    .where(eq(salesMailAccountsTable.agentId, agentId)).limit(1);
+  if (!account) {
+    res.status(409).json({ error: "Connect your personal mailbox before using CRM Mail." });
+    return null;
+  }
+  return { agentId, account };
+}
+
+router.get("/mail/status", async (req, res) => {
+  const agentId = crmMailAgentId(req);
+  const [account] = agentId
+    ? await db.select({
+      emailAddress: salesMailAccountsTable.emailAddress,
+      smtpUsername: salesMailAccountsTable.smtpUsername,
+      imapUsername: salesMailAccountsTable.imapUsername,
+    }).from(salesMailAccountsTable).where(eq(salesMailAccountsTable.agentId, agentId)).limit(1)
+    : [];
+  const encryptionConfigured = isCrmMailCredentialEncryptionConfigured();
+  const smtpServerConfigured = Boolean(crmSmtpServerConfig());
+  const imapServerConfigured = Boolean(crmImapServerConfig());
   res.json({
     data: {
-      smtpConfigured: Boolean(crmSmtpConfig()),
-      imapConfigured: Boolean(crmImapConfig()),
-      smtpFrom: crmSmtpConfig()?.from ?? null,
-      imapMailbox: crmImapConfig()?.mailbox ?? null,
+      hasSalespersonProfile: agentId !== null,
+      mailboxConfigured: Boolean(account),
+      emailAddress: account?.emailAddress ?? null,
+      smtpUsername: account?.smtpUsername ?? null,
+      imapUsername: account?.imapUsername ?? null,
+      smtpConfigured: Boolean(account && smtpServerConfigured && encryptionConfigured),
+      imapConfigured: Boolean(account && imapServerConfigured && encryptionConfigured),
+      smtpServerConfigured,
+      imapServerConfigured,
+      encryptionConfigured,
+      imapMailbox: crmImapServerConfig()?.mailbox ?? null,
     },
   });
 });
 
+router.put("/mail/account", async (req, res) => {
+  const agentId = crmMailAgentId(req);
+  if (!agentId) return res.status(403).json({ error: "Connect CRM Mail to an active SalesDesk Agent profile." });
+  const parsed = mailAccountSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid mailbox settings.", details: parsed.error.issues });
+  if (!crmSmtpServerConfig() || !crmImapServerConfig()) {
+    return res.status(503).json({ error: "CRM SMTP and IMAP server hosts must be configured by the administrator." });
+  }
+  if (!isCrmMailCredentialEncryptionConfigured()) {
+    return res.status(503).json({ error: "CRM mailbox credential encryption is not configured by the administrator." });
+  }
+
+  const smtpPasswordEncrypted = encryptCrmMailCredential(parsed.data.smtpPassword);
+  const imapPasswordEncrypted = encryptCrmMailCredential(parsed.data.imapPassword);
+  try {
+    await db.insert(salesMailAccountsTable).values({
+      agentId,
+      emailAddress: parsed.data.emailAddress,
+      smtpUsername: parsed.data.smtpUsername,
+      smtpPasswordEncrypted,
+      imapUsername: parsed.data.imapUsername,
+      imapPasswordEncrypted,
+      updatedAt: new Date(),
+    }).onConflictDoUpdate({
+      target: salesMailAccountsTable.agentId,
+      set: {
+        emailAddress: parsed.data.emailAddress,
+        smtpUsername: parsed.data.smtpUsername,
+        smtpPasswordEncrypted,
+        imapUsername: parsed.data.imapUsername,
+        imapPasswordEncrypted,
+        updatedAt: new Date(),
+      },
+    });
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "23505") {
+      return res.status(409).json({ error: "That mailbox address is already connected to another Agent profile." });
+    }
+    throw error;
+  }
+
+  res.json({ data: { emailAddress: parsed.data.emailAddress } });
+});
+
+router.delete("/mail/account", async (req, res) => {
+  const agentId = crmMailAgentId(req);
+  if (!agentId) return res.status(403).json({ error: "Connect CRM Mail to an active SalesDesk Agent profile." });
+  await db.delete(salesMailAccountsTable).where(eq(salesMailAccountsTable.agentId, agentId));
+  res.status(204).end();
+});
+
 router.get("/mail/messages", async (req, res) => {
+  const mailbox = await requireCrmMailAccount(req, res);
+  if (!mailbox) return;
   const folder = req.query.folder === "sent" || req.query.folder === "draft" ? req.query.folder : "inbox";
   const rows = await db.select().from(salesMailMessagesTable)
-    .where(eq(salesMailMessagesTable.folder, folder))
+    .where(and(
+      eq(salesMailMessagesTable.mailboxAgentId, mailbox.agentId),
+      eq(salesMailMessagesTable.folder, folder),
+    ))
     .orderBy(desc(folder === "sent" ? salesMailMessagesTable.sentAt : salesMailMessagesTable.receivedAt), desc(salesMailMessagesTable.createdAt))
     .limit(500);
   res.json({ data: rows });
@@ -2594,10 +2786,13 @@ router.post("/mail/templates", async (req, res) => {
 router.post("/mail/drafts", async (req, res) => {
   const parsed = mailMessageSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid draft.", details: parsed.error.issues });
+  const mailbox = await requireCrmMailAccount(req, res);
+  if (!mailbox) return;
   const [draft] = await db.insert(salesMailMessagesTable).values({
+    mailboxAgentId: mailbox.agentId,
     folder: "draft",
     direction: "outbound",
-    fromAddress: crmSmtpConfig()?.from ?? "no-reply@oriontracking.co.za",
+    fromAddress: mailbox.account.emailAddress,
     toAddresses: parsed.data.to,
     ccAddresses: parsed.data.cc ?? [],
     bccAddresses: parsed.data.bcc ?? [],
@@ -2617,17 +2812,22 @@ router.post("/mail/send", async (req, res) => {
   const parsed = mailMessageSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid email.", details: parsed.error.issues });
   if (!parsed.data.to.length) return res.status(400).json({ error: "At least one recipient is required." });
-  const smtp = crmSmtpConfig();
-  if (!smtp) return res.status(503).json({ error: "CRM SMTP is not configured." });
+  const mailbox = await requireCrmMailAccount(req, res);
+  if (!mailbox) return;
+  const smtp = crmSmtpServerConfig();
+  if (!smtp) return res.status(503).json({ error: "CRM SMTP server is not configured." });
   const transporter = nodemailer.createTransport({
     host: smtp.host,
     port: smtp.port,
     secure: smtp.secure,
-    auth: smtp.user && smtp.pass ? { user: smtp.user, pass: smtp.pass } : undefined,
+    auth: {
+      user: mailbox.account.smtpUsername,
+      pass: decryptCrmMailCredential(mailbox.account.smtpPasswordEncrypted),
+    },
   });
   try {
     await transporter.sendMail({
-      from: smtp.from,
+      from: mailbox.account.emailAddress,
       to: parsed.data.to,
       cc: parsed.data.cc,
       bcc: parsed.data.bcc,
@@ -2640,9 +2840,10 @@ router.post("/mail/send", async (req, res) => {
     return res.status(502).json({ error: "Email delivery failed.", details: error instanceof Error ? error.message : "SMTP send failed" });
   }
   const [sent] = await db.insert(salesMailMessagesTable).values({
+    mailboxAgentId: mailbox.agentId,
     folder: "sent",
     direction: "outbound",
-    fromAddress: smtp.from,
+    fromAddress: mailbox.account.emailAddress,
     toAddresses: parsed.data.to,
     ccAddresses: parsed.data.cc ?? [],
     bccAddresses: parsed.data.bcc ?? [],
@@ -2663,11 +2864,16 @@ router.post("/mail/send", async (req, res) => {
 router.patch("/mail/messages/:id/read", async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid mail message." });
+  const mailbox = await requireCrmMailAccount(req, res);
+  if (!mailbox) return;
   const parsed = z.object({ isRead: z.boolean() }).strict().safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid read status." });
   const [message] = await db.update(salesMailMessagesTable)
     .set({ isRead: parsed.data.isRead, updatedAt: new Date() })
-    .where(eq(salesMailMessagesTable.id, id))
+    .where(and(
+      eq(salesMailMessagesTable.id, id),
+      eq(salesMailMessagesTable.mailboxAgentId, mailbox.agentId),
+    ))
     .returning();
   if (!message) return res.status(404).json({ error: "Mail message not found." });
   res.json({ data: message });
@@ -2676,6 +2882,8 @@ router.patch("/mail/messages/:id/read", async (req, res) => {
 router.post("/mail/messages/:id/link", async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid mail message." });
+  const mailbox = await requireCrmMailAccount(req, res);
+  if (!mailbox) return;
   const parsed = z.object({
     dealId: z.number().int().positive().nullable().optional(),
     leadId: z.number().int().positive().nullable().optional(),
@@ -2689,20 +2897,28 @@ router.post("/mail/messages/:id/link", async (req, res) => {
       organizationId: parsed.data.organizationId ?? null,
       updatedAt: new Date(),
     })
-    .where(eq(salesMailMessagesTable.id, id))
+    .where(and(
+      eq(salesMailMessagesTable.id, id),
+      eq(salesMailMessagesTable.mailboxAgentId, mailbox.agentId),
+    ))
     .returning();
   if (!message) return res.status(404).json({ error: "Mail message not found." });
   res.json({ data: message });
 });
 
 router.post("/mail/sync", async (req, res) => {
-  const imap = crmImapConfig();
-  if (!imap) return res.status(503).json({ error: "CRM IMAP is not configured." });
+  const mailbox = await requireCrmMailAccount(req, res);
+  if (!mailbox) return;
+  const imap = crmImapServerConfig();
+  if (!imap) return res.status(503).json({ error: "CRM IMAP server is not configured." });
   const client = new ImapFlow({
     host: imap.host,
     port: imap.port,
     secure: imap.secure,
-    auth: { user: imap.user, pass: imap.pass },
+    auth: {
+      user: mailbox.account.imapUsername,
+      pass: decryptCrmMailCredential(mailbox.account.imapPasswordEncrypted),
+    },
     logger: false,
   });
   let imported = 0;
@@ -2714,7 +2930,7 @@ router.post("/mail/sync", async (req, res) => {
       const searchResult = await client.search({ since }, { uid: true });
       const uids = Array.isArray(searchResult) ? searchResult.slice(-500) : [];
       for (const uid of uids) {
-        const externalId = `${imap.user.toLowerCase().replace(/[^a-z0-9]/gi, "-")}|${uid}`;
+        const externalId = `agent-${mailbox.agentId}|${uid}`;
         const existing = await db.select({ id: salesMailMessagesTable.id })
           .from(salesMailMessagesTable).where(eq(salesMailMessagesTable.externalId, externalId)).limit(1);
         if (existing.length) continue;
@@ -2737,10 +2953,19 @@ router.post("/mail/sync", async (req, res) => {
         let dealId: number | null = null;
         const sender = fromAddress.toLowerCase();
         const lead = await db.select({ id: salesLeadsTable.id, convertedDealId: salesLeadsTable.convertedDealId })
-          .from(salesLeadsTable).where(ilike(salesLeadsTable.email, sender)).limit(1);
+          .from(salesLeadsTable).where(and(
+            eq(salesLeadsTable.ownerAgentId, mailbox.agentId),
+            ilike(salesLeadsTable.email, sender),
+          )).limit(1);
         if (lead.length) {
           leadId = lead[0].id;
-          dealId = lead[0].convertedDealId ?? null;
+          if (lead[0].convertedDealId) {
+            const [ownedDeal] = await db.select({ id: salesDealsTable.id }).from(salesDealsTable).where(and(
+              eq(salesDealsTable.id, lead[0].convertedDealId),
+              eq(salesDealsTable.ownerAgentId, mailbox.agentId),
+            )).limit(1);
+            dealId = ownedDeal?.id ?? null;
+          }
         }
         if (!organizationId) {
           const contact = await db.select({ organizationId: contactsTable.organizationId })
@@ -2748,6 +2973,7 @@ router.post("/mail/sync", async (req, res) => {
           organizationId = contact[0]?.organizationId ?? null;
         }
         await db.insert(salesMailMessagesTable).values({
+          mailboxAgentId: mailbox.agentId,
           externalId,
           threadId: parsed.messageId ?? null,
           inReplyTo: parsed.inReplyTo ?? null,

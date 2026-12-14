@@ -1479,7 +1479,17 @@ export default function SalesDesk() {
               <CardContent className="space-y-3">
                 {leads.map((lead) => (
                   <div key={lead.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
-                    <div className="min-w-52 flex-1"><button type="button" className="font-semibold hover:underline" onClick={() => setSelectedLead(lead)}>{lead.name}</button><p className="text-sm text-muted-foreground">{lead.customerLeadCompany?.name || lead.company || "No company"} · {lead.email || "No email"} · {lead.owner?.name || "Unknown owner"}</p><p className="text-xs text-muted-foreground">{[lead.cellphone && `Cell: ${lead.cellphone}`, lead.landline && `Landline: ${lead.landline}`].filter(Boolean).join(" · ") || "No phone numbers"} · {lead.vehicleCountEstimate === null ? "Vehicles: not estimated" : `${lead.vehicleCountEstimate} vehicles estimated`} · {lead.activityCount} interactions{lead.lastActivityAt ? ` · Last ${dateLabel(lead.lastActivityAt)}` : ""}</p></div>
+                    <div className="min-w-52 flex-1">
+                      <button type="button" className="font-semibold hover:underline" onClick={() => setSelectedLead(lead)}>
+                        {lead.customerLeadCompany?.name || lead.company || "No company"}
+                      </button>
+                      <p className="text-sm text-muted-foreground">
+                        {lead.name} · {lead.email || "No email"} · {lead.owner?.name || "Unknown owner"}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {[lead.cellphone && `Cell: ${lead.cellphone}`, lead.landline && `Landline: ${lead.landline}`].filter(Boolean).join(" · ") || "No phone numbers"} · {lead.vehicleCountEstimate === null ? "Vehicles: not estimated" : `${lead.vehicleCountEstimate} vehicles estimated`} · {lead.activityCount} interactions{lead.lastActivityAt ? ` · Last ${dateLabel(lead.lastActivityAt)}` : ""}
+                      </p>
+                    </div>
                     <Select value={lead.status} onValueChange={(value) => updateLeadStatus(lead, value as Lead["status"])} disabled={lead.status === "converted"}>
                       <SelectTrigger className="w-48"><SelectValue /></SelectTrigger><SelectContent>{["new", "contacted", "qualified", "disqualified"].map((status) => <SelectItem key={status} value={status}>{status}</SelectItem>)}{lead.status === "converted" && <SelectItem value="converted" disabled>Converted · Customer created</SelectItem>}</SelectContent>
                     </Select>
@@ -2268,7 +2278,7 @@ function StockAllocationFields({
           <div key={index} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_120px_auto]">
             <Select value={row.stockItemId} onValueChange={(stockItemId) => onChange(rows.map((item, rowIndex) => rowIndex === index ? { ...item, stockItemId } : item))}>
               <SelectTrigger><SelectValue placeholder="Choose stock item" /></SelectTrigger>
-              <SelectContent>{availableItems.map((item) => <SelectItem key={item.id} value={String(item.id)}>{item.name}{item.sku ? ` · ${item.sku}` : ""} · on hand: {item.quantityOnHand}</SelectItem>)}</SelectContent>
+              <SelectContent className="max-h-72 overflow-y-auto">{availableItems.map((item) => <SelectItem key={item.id} value={String(item.id)}>{item.name}{item.sku ? ` · ${item.sku}` : ""} · on hand: {item.quantityOnHand}</SelectItem>)}</SelectContent>
             </Select>
             <Input type="number" min="1" step="1" required aria-label="Allocated quantity" placeholder="Quantity" value={row.quantity} onChange={(event) => onChange(rows.map((item, rowIndex) => rowIndex === index ? { ...item, quantity: event.target.value } : item))} />
             <Button type="button" variant="outline" onClick={() => onChange(rows.filter((_, rowIndex) => rowIndex !== index))}>Remove</Button>

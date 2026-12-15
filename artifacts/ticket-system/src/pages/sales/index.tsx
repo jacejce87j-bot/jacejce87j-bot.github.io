@@ -238,6 +238,16 @@ type LeadActivity = {
   notes: string | null;
   occurredAt: string;
 };
+type LeadCaptureForm = {
+  name: string;
+  company: string;
+  email: string;
+  cellphone: string;
+  landline: string;
+  source: string;
+  vehicleCountEstimate: string;
+  notes: string;
+};
 type DetailField = {
   id: number;
   name: string;
@@ -414,6 +424,17 @@ export default function SalesDesk() {
   const [detailsDeal, setDetailsDeal] = useState<Deal | null>(null);
   const [detailValues, setDetailValues] = useState<Record<string, string | number | string[] | null>>({});
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
+  const [leadEditMode, setLeadEditMode] = useState(false);
+  const [leadEditForm, setLeadEditForm] = useState<LeadCaptureForm>({
+    name: "",
+    company: "",
+    email: "",
+    cellphone: "",
+    landline: "",
+    source: "",
+    vehicleCountEstimate: "",
+    notes: "",
+  });
   const [leadSearch, setLeadSearch] = useState("");
   const [dealForm, setDealForm] = useState({ organizationId: "", customerLeadCompanyId: "", ownerAgentId: "", title: "", label: "New", stageId: "", vehicleCount: "", stockAllocations: [] as StockAllocationDraft[], value: "0", expectedCloseDate: "" });
   const [leadForm, setLeadForm] = useState({ name: "", email: "", cellphone: "", landline: "", company: "", source: "", vehicleCountEstimate: "", notes: "", ownerAgentId: "" });
@@ -629,6 +650,36 @@ export default function SalesDesk() {
       variant: "destructive",
     }),
   });
+  const updateLeadMutation = useMutation({
+    mutationFn: ({ leadId, data }: {
+      leadId: number;
+      data: Omit<LeadCaptureForm, "vehicleCountEstimate"> & { vehicleCountEstimate: number | null };
+    }) =>
+      request<{ data: Lead }>(`/api/sales/leads/${leadId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: data.name,
+          company: data.company,
+          email: data.email || null,
+          cellphone: data.cellphone || null,
+          landline: data.landline || null,
+          source: data.source || null,
+          vehicleCountEstimate: data.vehicleCountEstimate,
+          notes: data.notes || null,
+        }),
+      }),
+    onSuccess: async ({ data }) => {
+      await invalidateSales();
+      setSelectedLead(data);
+      setLeadEditMode(false);
+      toast({ title: "Lead details updated" });
+    },
+    onError: (error) => toast({
+      title: "Could not update lead details",
+      description: error instanceof Error ? error.message : "Try again.",
+      variant: "destructive",
+    }),
+  });
 
   const sendMail = (event: React.FormEvent) => {
     event.preventDefault();
@@ -800,6 +851,42 @@ export default function SalesDesk() {
       onSuccess: () => {
         setLeadForm({ name: "", email: "", cellphone: "", landline: "", company: "", source: "", vehicleCountEstimate: "", notes: "", ownerAgentId: "" });
         setLeadFormOpen(false);
+      },
+    });
+  };
+
+  const startEditingLead = (lead: Lead) => {
+    setLeadEditForm({
+      name: lead.name,
+      company: lead.customerLeadCompany?.name || lead.company || "",
+      email: lead.email ?? "",
+      cellphone: lead.cellphone || lead.phone || "",
+      landline: lead.landline ?? "",
+      source: lead.source ?? "",
+      vehicleCountEstimate: lead.vehicleCountEstimate === null ? "" : String(lead.vehicleCountEstimate),
+      notes: lead.notes ?? "",
+    });
+    setLeadEditMode(true);
+  };
+
+  const saveLeadDetails = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!selectedLead) return;
+    const vehicleCountEstimate = leadEditForm.vehicleCountEstimate.trim() === ""
+      ? null
+      : Number(leadEditForm.vehicleCountEstimate);
+    if (vehicleCountEstimate !== null && (!Number.isSafeInteger(vehicleCountEstimate) || vehicleCountEstimate < 0)) return;
+    updateLeadMutation.mutate({
+      leadId: selectedLead.id,
+      data: {
+        name: leadEditForm.name.trim(),
+        company: leadEditForm.company.trim(),
+        email: leadEditForm.email.trim(),
+        cellphone: leadEditForm.cellphone.trim(),
+        landline: leadEditForm.landline.trim(),
+        source: leadEditForm.source.trim(),
+        vehicleCountEstimate,
+        notes: leadEditForm.notes.trim(),
       },
     });
   };
@@ -2202,11 +2289,48 @@ export default function SalesDesk() {
           </form>
         </DialogContent>
       </Dialog>
-      <Dialog open={Boolean(selectedLead)} onOpenChange={(open) => { if (!open) setSelectedLead(null); }}>
+      <Dialog open={Boolean(selectedLead)} onOpenChange={(open) => {
+        if (!open) {
+          setSelectedLead(null);
+          setLeadEditMode(false);
+        }
+      }}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader><DialogTitle>{selectedLead?.name}</DialogTitle><DialogDescription>{selectedLead?.organization?.name || selectedLead?.customerLeadCompany?.name || selectedLead?.company || "Prospect"} · Owner: {selectedLead?.owner?.name ?? "Unknown"}</DialogDescription></DialogHeader>
-          {selectedLead && (
+          <DialogHeader>
+            <DialogTitle>{leadEditMode ? "Edit lead details" : selectedLead?.name}</DialogTitle>
+            <DialogDescription>
+              {leadEditMode
+                ? "Update the contact and company details captured for this lead."
+                : `${selectedLead?.organization?.name || selectedLead?.customerLeadCompany?.name || selectedLead?.company || "Prospect"} · Owner: ${selectedLead?.owner?.name ?? "Unknown"}`}
+            </DialogDescription>
+          </DialogHeader>
+          {selectedLead && leadEditMode && (
+            <form className="space-y-4" onSubmit={saveLeadDetails}>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-2"><Label>Company / Customer Lead company *</Label><Input required value={leadEditForm.company} onChange={(event) => setLeadEditForm({ ...leadEditForm, company: event.target.value })} /></div>
+                <div className="space-y-2"><Label>Contact person *</Label><Input required value={leadEditForm.name} onChange={(event) => setLeadEditForm({ ...leadEditForm, name: event.target.value })} /></div>
+                <div className="space-y-2"><Label>Cellphone</Label><Input type="tel" value={leadEditForm.cellphone} onChange={(event) => setLeadEditForm({ ...leadEditForm, cellphone: event.target.value })} /></div>
+                <div className="space-y-2"><Label>Landline</Label><Input type="tel" value={leadEditForm.landline} onChange={(event) => setLeadEditForm({ ...leadEditForm, landline: event.target.value })} /></div>
+                <div className="space-y-2"><Label>Email</Label><Input type="email" value={leadEditForm.email} onChange={(event) => setLeadEditForm({ ...leadEditForm, email: event.target.value })} /></div>
+                <div className="space-y-2"><Label>Source</Label><Input value={leadEditForm.source} onChange={(event) => setLeadEditForm({ ...leadEditForm, source: event.target.value })} /></div>
+                <div className="space-y-2"><Label>Vehicle count estimate</Label><Input type="number" min="0" step="1" value={leadEditForm.vehicleCountEstimate} onChange={(event) => setLeadEditForm({ ...leadEditForm, vehicleCountEstimate: event.target.value })} /></div>
+              </div>
+              <div className="space-y-2"><Label>Notes</Label><Textarea rows={4} value={leadEditForm.notes} onChange={(event) => setLeadEditForm({ ...leadEditForm, notes: event.target.value })} /></div>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setLeadEditMode(false)}>Cancel</Button>
+                <Button type="submit" disabled={updateLeadMutation.isPending || !leadEditForm.company.trim() || !leadEditForm.name.trim()}>
+                  {updateLeadMutation.isPending ? "Saving…" : "Save changes"}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+          {selectedLead && !leadEditMode && (
             <div className="space-y-5">
+              {selectedLead.status !== "converted" && (
+                <div className="flex justify-end">
+                  <Button type="button" variant="outline" onClick={() => startEditingLead(selectedLead)}>Edit initial details</Button>
+                </div>
+              )}
               <div className="grid gap-2 text-sm sm:grid-cols-2">
                 <p>Email: {selectedLead.email || "Not set"}</p>
                 <p>Cellphone: {selectedLead.cellphone || selectedLead.phone || "Not set"}</p>

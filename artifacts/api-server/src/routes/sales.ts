@@ -139,6 +139,20 @@ const createLeadSchema = z.object({
   ownerAgentId: z.number().int().positive().optional(),
 }).strict();
 
+const updateLeadSchema = z.object({
+  name: z.string().trim().min(1).max(240).optional(),
+  company: z.string().trim().min(1).max(240).optional(),
+  email: z.string().trim().email().max(320).nullable().optional(),
+  cellphone: z.string().trim().max(80).nullable().optional(),
+  landline: z.string().trim().max(80).nullable().optional(),
+  source: z.string().trim().max(120).nullable().optional(),
+  vehicleCountEstimate: z.number().int().min(0).max(1_000_000).nullable().optional(),
+  notes: z.string().trim().max(5000).nullable().optional(),
+  status: z.enum(["new", "contacted", "qualified", "disqualified"]).optional(),
+}).strict().refine((value) => Object.keys(value).length > 0, {
+  message: "Provide at least one lead field to update.",
+});
+
 const createLeadActivitySchema = z.object({
   activityType: z.enum(activityTypes),
   subject: z.string().trim().max(240).nullable().optional(),
@@ -980,17 +994,44 @@ router.post("/leads", async (req, res) => {
 
 router.patch("/leads/:id", async (req, res) => {
   const id = Number(req.params.id);
-  const parsed = z.object({ status: z.enum(["new", "contacted", "qualified", "disqualified"]) }).strict().safeParse(req.body);
+  const parsed = updateLeadSchema.safeParse(req.body);
   if (!Number.isSafeInteger(id) || id < 1 || !parsed.success) {
-    return res.status(400).json({ error: "Choose a valid lead status." });
+    return res.status(400).json({ error: "Provide valid lead details.", details: parsed.success ? undefined : parsed.error.issues });
   }
   const result = await db.transaction(async (tx) => {
     const [existing] = await tx.select().from(salesLeadsTable).where(eq(salesLeadsTable.id, id)).for("update");
     if (!existing) return { error: "not_found" as const };
     if (existing.isArchived || existing.status === "converted") return { error: "closed" as const };
     if (req.isSalesperson && (!req.agent || existing.ownerAgentId !== req.agent.id)) return { error: "forbidden" as const };
+
+    let customerLeadCompanyId = existing.customerLeadCompanyId;
+    let company = existing.company;
+    if (parsed.data.company !== undefined) {
+      company = parsed.data.company.trim();
+      await tx.insert(salesCustomerLeadCompaniesTable).values({ name: company }).onConflictDoNothing();
+      const [customerLeadCompany] = await tx.select({ id: salesCustomerLeadCompaniesTable.id, name: salesCustomerLeadCompaniesTable.name })
+        .from(salesCustomerLeadCompaniesTable)
+        .where(sql`lower(btrim(${salesCustomerLeadCompaniesTable.name})) = ${company.toLowerCase()}`)
+        .limit(1);
+      if (!customerLeadCompany) throw new Error("Unable to resolve the customer lead company.");
+      customerLeadCompanyId = customerLeadCompany.id;
+      company = customerLeadCompany.name;
+    }
+
+    const updates = {
+      ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
+      ...(parsed.data.email !== undefined ? { email: parsed.data.email } : {}),
+      ...(parsed.data.cellphone !== undefined ? { cellphone: parsed.data.cellphone, phone: parsed.data.cellphone } : {}),
+      ...(parsed.data.landline !== undefined ? { landline: parsed.data.landline } : {}),
+      ...(parsed.data.source !== undefined ? { source: parsed.data.source } : {}),
+      ...(parsed.data.vehicleCountEstimate !== undefined ? { vehicleCountEstimate: parsed.data.vehicleCountEstimate } : {}),
+      ...(parsed.data.notes !== undefined ? { notes: parsed.data.notes } : {}),
+      ...(parsed.data.status !== undefined ? { status: parsed.data.status } : {}),
+      ...(parsed.data.company !== undefined ? { company, customerLeadCompanyId } : {}),
+      updatedAt: new Date(),
+    };
     const [lead] = await tx.update(salesLeadsTable)
-      .set({ status: parsed.data.status, updatedAt: new Date() })
+      .set(updates)
       .where(eq(salesLeadsTable.id, id))
       .returning();
     return { lead };

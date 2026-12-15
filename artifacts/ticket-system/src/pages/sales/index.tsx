@@ -1366,13 +1366,36 @@ export default function SalesDesk() {
 
         {section === "overview" && overviewQuery.data && (
           <div className="space-y-6">
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+              <Metric title="Open leads" value={leads.filter((lead) => lead.status !== "converted" && lead.status !== "disqualified").length} />
               <Metric title="Active deals" value={overviewQuery.data.activeDeals} />
               <Metric title="Pipeline value" value={money(overviewQuery.data.pipelineValue)} />
               <Metric title="Activities this period" value={overviewQuery.data.activities} />
               <Metric title="Overdue follow-ups" value={overviewQuery.data.overdueFollowUps} danger={overviewQuery.data.overdueFollowUps > 0} />
             </div>
-            <div className="grid gap-6 xl:grid-cols-2">
+            <div className="grid gap-6 xl:grid-cols-3">
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between gap-3">
+                  <CardTitle>Recent leads</CardTitle>
+                  <Link href="/sales/leads" className="text-sm font-medium text-primary hover:underline">View all</Link>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {leads.slice(0, 5).map((lead) => (
+                    <div key={lead.id} className="flex items-start justify-between gap-3 border-b pb-3 last:border-0 last:pb-0">
+                      <div className="min-w-0">
+                        <button type="button" className="truncate text-left font-medium hover:underline" onClick={() => setSelectedLead(lead)}>
+                          {lead.customerLeadCompany?.name || lead.company || "No company"}
+                        </button>
+                        <p className="truncate text-sm text-muted-foreground">{lead.name}{lead.email ? ` · ${lead.email}` : ""}</p>
+                      </div>
+                      <Badge variant={lead.status === "disqualified" ? "destructive" : lead.status === "converted" ? "default" : "secondary"}>
+                        {lead.status}
+                      </Badge>
+                    </div>
+                  ))}
+                  {!leads.length && <Empty>No leads yet. Add one from the Leads inbox.</Empty>}
+                </CardContent>
+              </Card>
               <Card>
                 <CardHeader><CardTitle>Recent deals</CardTitle></CardHeader>
                 <CardContent className="space-y-3">

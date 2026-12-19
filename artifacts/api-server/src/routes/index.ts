@@ -21,6 +21,7 @@ import reportBuilderRouter from "./report-builder";
 import stockRouter from "./stock";
 import auditEventsRouter from "./audit-events";
 import salesRouter from "./sales";
+import serviceWorkflowRouter from "./service-workflow";
 import { requireSalesAccess, restrictSalespersonToSales } from "../middlewares/requireSalesAccess";
 
 const router: IRouter = Router();
@@ -34,6 +35,7 @@ router.use(requireAuth, requireStaff, storageRouter);
 router.use(requireAuth, requireStaff);
 router.use("/audit-events", auditEventsRouter);
 router.use("/tickets", ticketsRouter);
+router.use("/service-workflow", serviceWorkflowRouter);
 router.use("/health-reports", healthReportsRouter);
 router.use("/reports", slaReportsRouter);
 router.use("/reports", reportBuilderRouter);

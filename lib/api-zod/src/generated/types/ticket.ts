@@ -54,6 +54,8 @@ export interface Ticket {
   /** @nullable */
   mergedIntoId?: number | null;
   attachments?: TicketAttachment[];
+  /** @nullable */
+  ticketTemplateId?: number | null;
   templateData?: TicketTemplateValue[];
   /** @nullable */
   client?: string | null;

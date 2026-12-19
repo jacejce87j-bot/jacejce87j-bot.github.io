@@ -1,4 +1,4 @@
-import { getApiUrl } from "@/lib/api";
+import { getApiUrl, getAuthHeaders } from "@/lib/api";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
@@ -11,7 +11,7 @@ export function MacroSelector({ scope, context, ticketId, userId, onInsert }: { 
   const [macros, setMacros] = useState<Macro[]>([]);
   const [open, setOpen] = useState(false);
   useEffect(() => {
-    fetch(getApiUrl("/api/settings/ticket-macros"), { credentials: "include" })
+    fetch(getApiUrl("/api/settings/ticket-macros"), { credentials: "include", headers: getAuthHeaders() })
       .then((response) => response.ok ? response.json() : [])
       .then((data) => setMacros(Array.isArray(data) ? data : []))
       .catch(() => setMacros([]));
@@ -23,7 +23,7 @@ export function MacroSelector({ scope, context, ticketId, userId, onInsert }: { 
       const response = await fetch(getApiUrl(`/api/settings/ticket-macros/${macro.id}/usage`), {
         method: "POST",
         credentials: "include",
-        headers: { "Content-Type": "application/json" },
+        headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
         body: JSON.stringify({ scope, ticketId: ticketId ?? null, userId: userId ?? null }),
       });
       if (!response.ok) console.error(`Unable to record macro usage (${response.status})`);

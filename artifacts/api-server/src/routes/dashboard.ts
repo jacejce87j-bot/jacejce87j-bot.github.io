@@ -6,31 +6,40 @@ import {
   activityEventsTable,
   systemSettingsTable,
   commentsTable,
+  serviceTicketWorkflowsTable,
 } from "@workspace/db";
 import { runAssignmentBreachEscalation } from "../lib/sla-checker";
-import { eq, count, and, or, sql, desc, inArray } from "drizzle-orm";
+import { eq, count, and, or, sql, desc, inArray, notExists } from "drizzle-orm";
 import { GetDashboardActivityQueryParams } from "@workspace/api-zod";
 import { getBusinessMinutesBetween, getDefaultBusinessHoursSchedule } from "../lib/business-hours";
 
 const router = Router();
+const supportTicketOnly = notExists(
+  db.select({ ticketId: serviceTicketWorkflowsTable.ticketId })
+    .from(serviceTicketWorkflowsTable)
+    .where(and(
+      eq(serviceTicketWorkflowsTable.ticketId, ticketsTable.id),
+      eq(serviceTicketWorkflowsTable.source, "service"),
+    )),
+);
 
 // ─── STATS ────────────────────────────────────────────────────────────────────
 router.get("/stats", async (req, res) => {
   const [openRow, pendingRow, urgentRow, unassignedRow, solvedTodayRow, slaBreachRow, goodRow, totalRow] =
     await Promise.all([
-      db.select({ cnt: count() }).from(ticketsTable).where(eq(ticketsTable.status, "open")).then((r) => r[0]),
-      db.select({ cnt: count() }).from(ticketsTable).where(eq(ticketsTable.status, "pending")).then((r) => r[0]),
-      db.select({ cnt: count() }).from(ticketsTable).where(and(eq(ticketsTable.priority, "urgent"), eq(ticketsTable.status, "open"))).then((r) => r[0]),
-      db.select({ cnt: count() }).from(ticketsTable).where(and(sql`${ticketsTable.assigneeId} IS NULL`, sql`${ticketsTable.status} NOT IN ('solved','closed')`)).then((r) => r[0]),
-      db.select({ cnt: count() }).from(ticketsTable).where(and(sql`${ticketsTable.status} IN ('solved','closed')`, sql`DATE(${ticketsTable.resolvedAt}) = CURRENT_DATE`)).then((r) => r[0]),
-      db.select({ cnt: count() }).from(ticketsTable).where(and(sql`${ticketsTable.dueAt} < NOW()`, sql`${ticketsTable.status} NOT IN ('solved','closed')`)).then((r) => r[0]).catch(() => ({ cnt: 0 })),
-      db.select({ cnt: count() }).from(ticketsTable).where(eq(ticketsTable.satisfaction, "good")).then((r) => r[0]),
-      db.select({ cnt: count() }).from(ticketsTable).where(sql`${ticketsTable.satisfaction} IS NOT NULL`).then((r) => r[0]),
+      db.select({ cnt: count() }).from(ticketsTable).where(and(supportTicketOnly, eq(ticketsTable.status, "open"))).then((r) => r[0]),
+      db.select({ cnt: count() }).from(ticketsTable).where(and(supportTicketOnly, eq(ticketsTable.status, "pending"))).then((r) => r[0]),
+      db.select({ cnt: count() }).from(ticketsTable).where(and(supportTicketOnly, eq(ticketsTable.priority, "urgent"), eq(ticketsTable.status, "open"))).then((r) => r[0]),
+      db.select({ cnt: count() }).from(ticketsTable).where(and(supportTicketOnly, sql`${ticketsTable.assigneeId} IS NULL`, sql`${ticketsTable.status} NOT IN ('solved','closed')`)).then((r) => r[0]),
+      db.select({ cnt: count() }).from(ticketsTable).where(and(supportTicketOnly, sql`${ticketsTable.status} IN ('solved','closed')`, sql`DATE(${ticketsTable.resolvedAt}) = CURRENT_DATE`)).then((r) => r[0]),
+      db.select({ cnt: count() }).from(ticketsTable).where(and(supportTicketOnly, sql`${ticketsTable.dueAt} < NOW()`, sql`${ticketsTable.status} NOT IN ('solved','closed')`)).then((r) => r[0]).catch(() => ({ cnt: 0 })),
+      db.select({ cnt: count() }).from(ticketsTable).where(and(supportTicketOnly, eq(ticketsTable.satisfaction, "good"))).then((r) => r[0]),
+      db.select({ cnt: count() }).from(ticketsTable).where(and(supportTicketOnly, sql`${ticketsTable.satisfaction} IS NOT NULL`)).then((r) => r[0]),
     ]);
 
   // Average response time in hours
   const avgRow = await db
-    .execute(sql`SELECT AVG(EXTRACT(EPOCH FROM (first_response_at - created_at)) / 3600) as avg_hours FROM tickets WHERE first_response_at IS NOT NULL`)
+    .execute(sql`SELECT AVG(EXTRACT(EPOCH FROM (first_response_at - created_at)) / 3600) as avg_hours FROM tickets WHERE first_response_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM service_ticket_workflows sw WHERE sw.ticket_id = tickets.id AND sw.source = 'service')`)
     .catch(() => ({ rows: [{ avg_hours: null }] }));
   const avgHours = Number((avgRow as any).rows?.[0]?.avg_hours ?? 4.2);
 
@@ -79,6 +88,7 @@ router.get("/assignment-breaches", async (_req, res) => {
     .from(ticketsTable)
     .where(
       and(
+        supportTicketOnly,
         sql`${ticketsTable.assigneeId} IS NULL`,
         sql`${ticketsTable.status} NOT IN ('solved','closed')`,
         sql`${ticketsTable.createdAt} < NOW() - INTERVAL '60 minutes'`,
@@ -161,6 +171,7 @@ router.get("/ticket-volume", async (req, res) => {
       COUNT(CASE WHEN DATE_TRUNC('day', t.resolved_at) = d.day AND t.status IN ('solved','closed') THEN 1 END)::int AS solved
     FROM days d
     LEFT JOIN tickets t ON t.created_at >= NOW() - INTERVAL '14 days'
+      AND NOT EXISTS (SELECT 1 FROM service_ticket_workflows sw WHERE sw.ticket_id = t.id AND sw.source = 'service')
     GROUP BY d.day
     ORDER BY d.day
   `);
@@ -176,6 +187,7 @@ router.get("/agent-kpis", async (req, res) => {
 
   const [tickets, agents] = await Promise.all([
     db.select().from(ticketsTable).where(and(
+      supportTicketOnly,
       sql`${ticketsTable.createdAt} <= ${to}`,
       or(
         sql`${ticketsTable.createdAt} >= ${from}`,
@@ -461,6 +473,7 @@ router.get("/agent-workload", async (req, res) => {
           COALESCE(SUM(CASE WHEN t.status = 'open' AND t.priority = 'urgent' THEN 1 ELSE 0 END), 0)::int AS "urgentCount"
         FROM agents a
         LEFT JOIN tickets t ON t.assignee_id = a.id
+          AND NOT EXISTS (SELECT 1 FROM service_ticket_workflows sw WHERE sw.ticket_id = t.id AND sw.source = 'service')
         GROUP BY a.id, a.name
       )
       SELECT
@@ -493,6 +506,7 @@ router.get("/sla-health", async (req, res) => {
         COUNT(CASE WHEN due_at IS NOT NULL AND due_at < NOW() AND status NOT IN ('solved','closed') THEN 1 END)::int AS "breached",
         COUNT(CASE WHEN status NOT IN ('solved','closed') THEN 1 END)::int AS "total"
       FROM tickets
+      WHERE NOT EXISTS (SELECT 1 FROM service_ticket_workflows sw WHERE sw.ticket_id = tickets.id AND sw.source = 'service')
     `);
 
     const row = (result as any).rows?.[0] ?? { onTrack: 0, atRisk: 0, breached: 0, total: 0 };

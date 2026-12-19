@@ -33,6 +33,8 @@ export interface TicketUpdate {
   dueAt?: string | null;
   /** @nullable */
   scheduledAt?: string | null;
+  /** @nullable */
+  ticketTemplateId?: number | null;
   templateData?: TicketTemplateValue[];
   /** @nullable */
   satisfaction?: string | null;

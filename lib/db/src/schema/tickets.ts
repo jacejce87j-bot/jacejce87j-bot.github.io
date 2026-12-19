@@ -4,6 +4,7 @@ import { z } from "zod/v4";
 import { agentsTable } from "./agents";
 import { contactsTable } from "./contacts";
 import { organizationSitesTable, organizationsTable } from "./organizations";
+import { ticketTemplatesTable } from "./ticket_templates";
 
 export type TicketAttachment = {
   name: string;
@@ -28,10 +29,12 @@ export const ticketsTable = pgTable("tickets", {
   priority: text("priority").notNull().default("normal"),
   type: text("type").notNull().default("question"),
   channel: text("channel").notNull().default("web"),
+  department: text("department"),
   assigneeId: integer("assignee_id").references(() => agentsTable.id, { onDelete: "set null" }),
   requesterId: integer("requester_id").references(() => contactsTable.id, { onDelete: "set null" }),
   organizationId: integer("organization_id").references(() => organizationsTable.id, { onDelete: "set null" }),
   siteId: integer("site_id").references(() => organizationSitesTable.id, { onDelete: "set null" }),
+  ticketTemplateId: integer("ticket_template_id").references(() => ticketTemplatesTable.id, { onDelete: "set null" }),
   siteName: text("site_name"),
   siteAddress: text("site_address"),
   tags: text("tags").array().notNull().default([]),

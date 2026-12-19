@@ -21,3 +21,4 @@ export * from "./ticket_rules";
 export * from "./knowledge_base";
 export * from "./stock";
 export * from "./sales";
+export * from "./service_workflow";

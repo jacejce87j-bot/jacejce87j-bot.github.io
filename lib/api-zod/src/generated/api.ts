@@ -45,12 +45,14 @@ export const ListTicketsResponse = zod.object({
   "priority": zod.enum(['low', 'normal', 'high', 'urgent']),
   "type": zod.enum(['question', 'incident', 'problem', 'task']),
   "channel": zod.enum(['email', 'chat', 'phone', 'web', 'api']),
+  "department": zod.enum(['technical_support', 'software_support', 'scheduling', 'administrators']).nullish(),
   "assigneeId": zod.number().int().nullish(),
   "assignee": zod.object({
   "id": zod.number().int(),
   "name": zod.string(),
   "email": zod.string(),
   "role": zod.enum(['agent', 'admin', 'supervisor']),
+  "department": zod.enum(['technical_support', 'software_support', 'scheduling', 'administrators']).nullish(),
   "avatarUrl": zod.string().nullish(),
   "isOnline": zod.boolean().optional(),
   "openTicketCount": zod.number().int().optional(),
@@ -115,6 +117,7 @@ export const ListTicketsResponse = zod.object({
   "previewObjectPath": zod.string().optional(),
   "uploadedAt": zod.string()
 })).optional(),
+  "ticketTemplateId": zod.number().int().nullish(),
   "templateData": zod.array(zod.object({
   "key": zod.string(),
   "label": zod.string(),
@@ -160,6 +163,7 @@ export const CreateTicketBody = zod.object({
   "priority": zod.enum(['low', 'normal', 'high', 'urgent']),
   "type": zod.enum(['question', 'incident', 'problem', 'task']),
   "channel": zod.enum(['email', 'chat', 'phone', 'web', 'api']),
+  "department": zod.enum(['technical_support', 'software_support', 'scheduling', 'administrators']).nullish(),
   "assigneeId": zod.number().int().nullish(),
   "requesterId": zod.number().int().nullish(),
   "organizationId": zod.number().int().nullish(),
@@ -175,6 +179,7 @@ export const CreateTicketBody = zod.object({
   "previewObjectPath": zod.string().optional(),
   "uploadedAt": zod.string()
 })).optional(),
+  "ticketTemplateId": zod.number().int().nullish(),
   "templateData": zod.array(zod.object({
   "key": zod.string(),
   "label": zod.string(),
@@ -207,12 +212,14 @@ export const CreateTicketResponse = zod.object({
   "priority": zod.enum(['low', 'normal', 'high', 'urgent']),
   "type": zod.enum(['question', 'incident', 'problem', 'task']),
   "channel": zod.enum(['email', 'chat', 'phone', 'web', 'api']),
+  "department": zod.enum(['technical_support', 'software_support', 'scheduling', 'administrators']).nullish(),
   "assigneeId": zod.number().int().nullish(),
   "assignee": zod.object({
   "id": zod.number().int(),
   "name": zod.string(),
   "email": zod.string(),
   "role": zod.enum(['agent', 'admin', 'supervisor']),
+  "department": zod.enum(['technical_support', 'software_support', 'scheduling', 'administrators']).nullish(),
   "avatarUrl": zod.string().nullish(),
   "isOnline": zod.boolean().optional(),
   "openTicketCount": zod.number().int().optional(),
@@ -277,6 +284,7 @@ export const CreateTicketResponse = zod.object({
   "previewObjectPath": zod.string().optional(),
   "uploadedAt": zod.string()
 })).optional(),
+  "ticketTemplateId": zod.number().int().nullish(),
   "templateData": zod.array(zod.object({
   "key": zod.string(),
   "label": zod.string(),
@@ -320,12 +328,14 @@ export const GetTicketResponse = zod.object({
   "priority": zod.enum(['low', 'normal', 'high', 'urgent']),
   "type": zod.enum(['question', 'incident', 'problem', 'task']),
   "channel": zod.enum(['email', 'chat', 'phone', 'web', 'api']),
+  "department": zod.enum(['technical_support', 'software_support', 'scheduling', 'administrators']).nullish(),
   "assigneeId": zod.number().int().nullish(),
   "assignee": zod.object({
   "id": zod.number().int(),
   "name": zod.string(),
   "email": zod.string(),
   "role": zod.enum(['agent', 'admin', 'supervisor']),
+  "department": zod.enum(['technical_support', 'software_support', 'scheduling', 'administrators']).nullish(),
   "avatarUrl": zod.string().nullish(),
   "isOnline": zod.boolean().optional(),
   "openTicketCount": zod.number().int().optional(),
@@ -390,6 +400,7 @@ export const GetTicketResponse = zod.object({
   "previewObjectPath": zod.string().optional(),
   "uploadedAt": zod.string()
 })).optional(),
+  "ticketTemplateId": zod.number().int().nullish(),
   "templateData": zod.array(zod.object({
   "key": zod.string(),
   "label": zod.string(),
@@ -435,6 +446,7 @@ export const UpdateTicketBody = zod.object({
   "priority": zod.enum(['low', 'normal', 'high', 'urgent']).optional(),
   "type": zod.enum(['question', 'incident', 'problem', 'task']).optional(),
   "channel": zod.enum(['email', 'chat', 'phone', 'web', 'api']).optional(),
+  "department": zod.enum(['technical_support', 'software_support', 'scheduling', 'administrators']).nullish(),
   "assigneeId": zod.number().int().nullish(),
   "requesterId": zod.number().int().nullish(),
   "organizationId": zod.number().int().nullish(),
@@ -442,6 +454,7 @@ export const UpdateTicketBody = zod.object({
   "tags": zod.array(zod.string()).optional(),
   "dueAt": zod.string().nullish(),
   "scheduledAt": zod.string().nullish(),
+  "ticketTemplateId": zod.number().int().nullish(),
   "templateData": zod.array(zod.object({
   "key": zod.string(),
   "label": zod.string(),
@@ -468,12 +481,14 @@ export const UpdateTicketResponse = zod.object({
   "priority": zod.enum(['low', 'normal', 'high', 'urgent']),
   "type": zod.enum(['question', 'incident', 'problem', 'task']),
   "channel": zod.enum(['email', 'chat', 'phone', 'web', 'api']),
+  "department": zod.enum(['technical_support', 'software_support', 'scheduling', 'administrators']).nullish(),
   "assigneeId": zod.number().int().nullish(),
   "assignee": zod.object({
   "id": zod.number().int(),
   "name": zod.string(),
   "email": zod.string(),
   "role": zod.enum(['agent', 'admin', 'supervisor']),
+  "department": zod.enum(['technical_support', 'software_support', 'scheduling', 'administrators']).nullish(),
   "avatarUrl": zod.string().nullish(),
   "isOnline": zod.boolean().optional(),
   "openTicketCount": zod.number().int().optional(),
@@ -538,6 +553,7 @@ export const UpdateTicketResponse = zod.object({
   "previewObjectPath": zod.string().optional(),
   "uploadedAt": zod.string()
 })).optional(),
+  "ticketTemplateId": zod.number().int().nullish(),
   "templateData": zod.array(zod.object({
   "key": zod.string(),
   "label": zod.string(),
@@ -784,6 +800,7 @@ export const MergeTicketResponse = zod.object({
   "priority": zod.enum(['low', 'normal', 'high', 'urgent']),
   "type": zod.enum(['question', 'incident', 'problem', 'task']),
   "channel": zod.enum(['email', 'chat', 'phone', 'web', 'api']),
+  "department": zod.enum(['technical_support', 'software_support', 'scheduling', 'administrators']).nullish(),
   "assigneeId": zod.number().int().nullish(),
   "assignee": zod.object({
   "id": zod.number().int(),
@@ -854,6 +871,7 @@ export const MergeTicketResponse = zod.object({
   "previewObjectPath": zod.string().optional(),
   "uploadedAt": zod.string()
 })).optional(),
+  "ticketTemplateId": zod.number().int().nullish(),
   "templateData": zod.array(zod.object({
   "key": zod.string(),
   "label": zod.string(),
@@ -1149,6 +1167,7 @@ export const ListContactTicketsResponseItem = zod.object({
   "priority": zod.enum(['low', 'normal', 'high', 'urgent']),
   "type": zod.enum(['question', 'incident', 'problem', 'task']),
   "channel": zod.enum(['email', 'chat', 'phone', 'web', 'api']),
+  "department": zod.enum(['technical_support', 'software_support', 'scheduling', 'administrators']).nullish(),
   "assigneeId": zod.number().int().nullish(),
   "assignee": zod.object({
   "id": zod.number().int(),
@@ -1219,6 +1238,7 @@ export const ListContactTicketsResponseItem = zod.object({
   "previewObjectPath": zod.string().optional(),
   "uploadedAt": zod.string()
 })).optional(),
+  "ticketTemplateId": zod.number().int().nullish(),
   "templateData": zod.array(zod.object({
   "key": zod.string(),
   "label": zod.string(),
@@ -1381,6 +1401,7 @@ export const ListAgentsResponseItem = zod.object({
   "name": zod.string(),
   "email": zod.string(),
   "role": zod.enum(['agent', 'admin', 'supervisor']),
+  "department": zod.enum(['technical_support', 'software_support', 'scheduling', 'administrators']).nullish(),
   "avatarUrl": zod.string().nullish(),
   "isOnline": zod.boolean().optional(),
   "openTicketCount": zod.number().int().optional(),
@@ -1395,7 +1416,8 @@ export const ListAgentsResponse = zod.array(ListAgentsResponseItem)
 export const CreateAgentBody = zod.object({
   "name": zod.string(),
   "email": zod.string(),
-  "role": zod.enum(['agent', 'admin', 'supervisor']).optional()
+  "role": zod.enum(['agent', 'admin', 'supervisor']).optional(),
+  "department": zod.enum(['technical_support', 'software_support', 'scheduling', 'administrators']).optional()
 })
 
 export const CreateAgentResponse = zod.object({
@@ -1403,6 +1425,7 @@ export const CreateAgentResponse = zod.object({
   "name": zod.string(),
   "email": zod.string(),
   "role": zod.enum(['agent', 'admin', 'supervisor']),
+  "department": zod.enum(['technical_support', 'software_support', 'scheduling', 'administrators']).nullish(),
   "avatarUrl": zod.string().nullish(),
   "isOnline": zod.boolean().optional(),
   "openTicketCount": zod.number().int().optional(),
@@ -1422,6 +1445,7 @@ export const GetAgentResponse = zod.object({
   "name": zod.string(),
   "email": zod.string(),
   "role": zod.enum(['agent', 'admin', 'supervisor']),
+  "department": zod.enum(['technical_support', 'software_support', 'scheduling', 'administrators']).nullish(),
   "avatarUrl": zod.string().nullish(),
   "isOnline": zod.boolean().optional(),
   "openTicketCount": zod.number().int().optional(),
@@ -1448,6 +1472,7 @@ export const UpdateAgentResponse = zod.object({
   "name": zod.string(),
   "email": zod.string(),
   "role": zod.enum(['agent', 'admin', 'supervisor']),
+  "department": zod.enum(['technical_support', 'software_support', 'scheduling', 'administrators']).nullish(),
   "avatarUrl": zod.string().nullish(),
   "isOnline": zod.boolean().optional(),
   "openTicketCount": zod.number().int().optional(),

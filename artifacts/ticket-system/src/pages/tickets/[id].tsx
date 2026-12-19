@@ -13,6 +13,7 @@ import {
   useListAgents,
   useListContacts,
   useListTicketTemplates,
+  type SupportDepartment,
   type TicketAttachment,
   type TicketTemplate,
   type TicketTemplateField,
@@ -36,6 +37,13 @@ import { MergeTicketDialog } from "@/components/merge-ticket-dialog";
 import { getMentionCandidates, replaceLastMention } from "@/lib/mentions";
 import { MacroSelector } from "@/components/macro-selector";
 import { useSupportUser } from "@/hooks/use-support-user";
+
+const departmentOptions = [
+  ["technical_support", "Technical Support"],
+  ["software_support", "Software Support"],
+  ["scheduling", "Scheduling"],
+  ["administrators", "Administrators"],
+] as const;
 
 type StockItem = { id: number; name: string; sku: string | null; unit: string; quantityOnHand: number };
 type FieldAgent = {
@@ -197,6 +205,7 @@ export default function TicketDetail() {
   const contacts = Array.isArray(contactsQuery.data?.data) ? contactsQuery.data.data : [];
   const agentsQuery = useListAgents();
   const templatesQuery = useListTicketTemplates();
+  const templates = templatesQuery.data ?? [];
   const activeTemplates = (templatesQuery.data ?? []).filter((template) => template.isActive);
   const [templateInitializedForTicketId, setTemplateInitializedForTicketId] = useState<number | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
@@ -240,6 +249,9 @@ export default function TicketDetail() {
       savedValues.set(normalizeTemplateFieldKey(savedField.label), value);
     }
 
+    const savedTemplate = ticket.ticketTemplateId == null
+      ? undefined
+      : templates.find((template) => template.id === ticket.ticketTemplateId);
     const candidates = activeTemplates.map((template) => {
       const fields = getTemplateFields(template);
       const extracted = extractTemplateValues(String(ticket.description ?? ""), fields);
@@ -251,7 +263,15 @@ export default function TicketDetail() {
     }).filter((candidate) => candidate.fields.length && candidate.score > 0)
       .sort((left, right) => right.score - left.score);
 
-    const matched = candidates[0];
+    const matched = savedTemplate
+      ? {
+          template: savedTemplate,
+          fields: getTemplateFields(savedTemplate),
+          extracted: extractTemplateValues(String(ticket.description ?? ""), getTemplateFields(savedTemplate)),
+        }
+      : candidates.length > 0 && candidates[0].score !== candidates[1]?.score
+        ? candidates[0]
+        : undefined;
     if (matched) {
       setSelectedTemplateId(matched.template.id);
       setTemplateFields(matched.fields);
@@ -335,6 +355,7 @@ export default function TicketDetail() {
             label: field.label,
             value: templateValues[field.key] ?? "",
           })),
+          ticketTemplateId: selectedTemplateId,
         },
       });
       setTemplateEditorDirty(false);
@@ -386,6 +407,7 @@ export default function TicketDetail() {
   const [stockItems, setStockItems] = useState<StockItem[]>([]);
   const [fieldAgents, setFieldAgents] = useState<FieldAgent[]>([]);
   const [stockUsage, setStockUsage] = useState<TicketStockUsage[]>([]);
+  const [stockUsesJobCards, setStockUsesJobCards] = useState(false);
   const [selectedFieldAgentId, setSelectedFieldAgentId] = useState("");
   const [selectedStockId, setSelectedStockId] = useState("");
   const [stockQuantity, setStockQuantity] = useState("1");
@@ -442,6 +464,7 @@ export default function TicketDetail() {
       setStockItems(stockPayload.data ?? []);
       setFieldAgents(agentsPayload.data ?? []);
       setStockUsage(usagePayload.data ?? []);
+      setStockUsesJobCards(usagePayload.jobCardWorkflow === true);
     } catch (loadError) {
       toast({
         title: "Could not load stock details",
@@ -513,6 +536,19 @@ export default function TicketDetail() {
     updateTicket.mutate({
       id: ticketId,
       data: { assigneeId: value === "unassigned" ? null : Number(value) },
+    });
+  };
+
+  const handleDepartmentChange = (value: string) => {
+    if (!ticket) return;
+    const department: SupportDepartment | null = value === "unassigned"
+      ? null
+      : departmentOptions.find(([option]) => option === value)?.[0] ?? null;
+    if (value !== "unassigned" && department === null) return;
+    const assigneeId = ticket.assignee?.department === department ? ticket.assigneeId : null;
+    updateTicket.mutate({
+      id: ticketId,
+      data: { department, assigneeId },
     });
   };
 
@@ -1089,8 +1125,21 @@ export default function TicketDetail() {
             <div className="space-y-3 border-t border-border pt-4">
               <div>
                 <h3 className="font-semibold text-sm uppercase tracking-wider text-muted-foreground">Stock used</h3>
-                <p className="mt-1 text-xs text-muted-foreground">The selected Field Agent’s balance is deducted when stock is added.</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {stockUsesJobCards
+                    ? "Stock use for this ticket is recorded against its linked Job Card."
+                    : "The selected Field Agent’s balance is deducted when stock is added."}
+                </p>
               </div>
+              {stockUsesJobCards ? (
+                <Link
+                  href={`/service-tickets?ticketId=${ticket.id}`}
+                  className="inline-flex text-sm font-medium text-primary underline-offset-2 hover:underline"
+                >
+                  Open linked Job Card to view or record stock
+                </Link>
+              ) : (
+                <>
               {stockUsage.length ? (
                 <div className="space-y-2">
                   {stockUsage.map((usage) => (
@@ -1187,6 +1236,8 @@ export default function TicketDetail() {
                   )}
                 </div>
               )}
+                </>
+              )}
             </div>
 
             <div className="space-y-3 pt-4 border-t border-border">
@@ -1209,6 +1260,13 @@ export default function TicketDetail() {
                   <SelectContent>
                     {selectedTemplateId === null && !templateEditorDirty && ticket.templateData?.length ? (
                       <SelectItem value="unmatched" disabled>Choose a template to edit saved fields</SelectItem>
+                    ) : null}
+                    {selectedTemplateId !== null && templates.some((template) =>
+                      template.id === selectedTemplateId && !template.isActive
+                    ) ? (
+                      <SelectItem value={String(selectedTemplateId)} disabled>
+                        {templates.find((template) => template.id === selectedTemplateId)?.name} (inactive)
+                      </SelectItem>
                     ) : null}
                     <SelectItem value="none">No template</SelectItem>
                     {activeTemplates.map((template) => (
@@ -1366,6 +1424,22 @@ export default function TicketDetail() {
               
               <div className="space-y-4">
                 <div>
+                  <div className="text-xs text-muted-foreground mb-1.5">Department</div>
+                  <Select
+                    value={ticket.department ?? ticket.assignee?.department ?? "unassigned"}
+                    onValueChange={handleDepartmentChange}
+                    disabled={updateTicket.isPending}
+                  >
+                    <SelectTrigger className="w-full h-9 text-sm"><SelectValue placeholder="Select department" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="unassigned">No department</SelectItem>
+                      {departmentOptions.map(([value, label]) => (
+                        <SelectItem key={value} value={value}>{label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
                   <div className="text-xs text-muted-foreground mb-1.5">Requester</div>
                   {ticket.requester ? (
                     <div className="flex items-center gap-3">
@@ -1398,7 +1472,9 @@ export default function TicketDetail() {
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="unassigned">Unassigned</SelectItem>
-                      {agentsQuery.data?.map((agent) => (
+                      {agentsQuery.data?.filter((agent) =>
+                        agent.department === (ticket.department ?? ticket.assignee?.department),
+                      ).map((agent) => (
                         <SelectItem key={agent.id} value={String(agent.id)}>
                           {agent.name}
                         </SelectItem>
@@ -1409,6 +1485,14 @@ export default function TicketDetail() {
                     <div className="text-xs text-destructive mt-1.5">
                       Agents could not be loaded. Refresh and try again.
                     </div>
+                  )}
+                  {ticket.department === "technical_support" && (
+                    <Link
+                      href={`/service-tickets?ticketId=${ticket.id}`}
+                      className="mt-2 inline-flex text-xs font-medium text-primary underline-offset-2 hover:underline"
+                    >
+                      Open linked Job Card workflow
+                    </Link>
                   )}
                 </div>
 

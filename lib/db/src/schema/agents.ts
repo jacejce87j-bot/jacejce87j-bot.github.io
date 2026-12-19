@@ -8,6 +8,7 @@ export const agentsTable = pgTable("agents", {
   name: text("name").notNull(),
   email: text("email").notNull().unique(),
   role: text("role").notNull().default("agent"),
+  department: text("department"),
   avatarUrl: text("avatar_url"),
   isOnline: boolean("is_online").notNull().default(false),
   isSalesperson: boolean("is_salesperson").notNull().default(false),

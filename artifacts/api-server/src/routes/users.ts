@@ -1,9 +1,10 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
-import { db, usersTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { agentsTable, db, usersTable } from "@workspace/db";
+import { eq, sql } from "drizzle-orm";
 import { requireAdmin } from "../middlewares/requireAdmin";
 import { requireAuth } from "../middlewares/requireAuth";
+import { syncTechnicalFieldAgent } from "../lib/agent-field-agents";
 
 const router = Router();
 router.use("/users", requireAuth, requireAdmin);
@@ -53,17 +54,26 @@ router.post('/users', async (req, res) => {
 
     const passwordHash = await bcrypt.hash(password, 10);
     const [firstName = '', lastName = ''] = fullName.split(/\s+/, 2);
-    const [user] = await db
-      .insert(usersTable)
-      .values({
-        email,
-        passwordHash,
-        firstName: firstName || null,
-        lastName: lastName || null,
-        role,
-        mustChangePassword: true,
-      })
-      .returning();
+    const user = await db.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(usersTable)
+        .values({
+          email,
+          passwordHash,
+          firstName: firstName || null,
+          lastName: lastName || null,
+          role,
+          mustChangePassword: true,
+        })
+        .returning();
+      const [agent] = await tx.select().from(agentsTable)
+        .where(sql`lower(${agentsTable.email}) = ${email}`)
+        .limit(1);
+      if (agent?.department === "technical_support") {
+        await syncTechnicalFieldAgent(tx, agent);
+      }
+      return created;
+    });
 
     res.status(201).json({
       id: user.id,
@@ -134,11 +144,20 @@ router.patch('/users/role', async (req, res) => {
     const normalizedRole = String(role).trim().toLowerCase();
     if (!allowed.includes(normalizedRole)) return res.status(400).json({ error: 'Invalid role' });
 
-    const [updated] = await db
-      .update(usersTable)
-      .set({ role: normalizedRole })
-      .where(eq(usersTable.email, normalized))
-      .returning();
+    const updated = await db.transaction(async (tx) => {
+      const [changed] = await tx
+        .update(usersTable)
+        .set({ role: normalizedRole })
+        .where(eq(usersTable.email, normalized))
+        .returning();
+      const [agent] = await tx.select().from(agentsTable)
+        .where(sql`lower(${agentsTable.email}) = ${normalized}`)
+        .limit(1);
+      if (changed && agent?.department === "technical_support") {
+        await syncTechnicalFieldAgent(tx, agent);
+      }
+      return changed;
+    });
 
     if (!updated) return res.status(404).json({ error: 'User not found' });
 

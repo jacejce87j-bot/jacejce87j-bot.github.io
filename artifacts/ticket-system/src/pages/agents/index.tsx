@@ -21,6 +21,7 @@ type ManagedAgent = {
   name: string;
   email: string;
   role: string;
+  department: string | null;
   avatarUrl?: string | null;
   isOnline?: boolean;
   openTicketCount?: number;
@@ -28,11 +29,17 @@ type ManagedAgent = {
   isArchived: boolean;
   createdAt: string;
 };
+const departmentOptions = [
+  ["technical_support", "Technical Support"],
+  ["software_support", "Software Support"],
+  ["scheduling", "Scheduling"],
+  ["administrators", "Administrators"],
+] as const;
 
 export default function AgentList() {
   const [open, setOpen] = useState(false);
   const [includeArchived, setIncludeArchived] = useState(false);
-  const [form, setForm] = useState({ name: "", email: "", role: "agent" });
+  const [form, setForm] = useState({ name: "", email: "", role: "agent", department: "" });
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { user } = useSupportUser();
@@ -59,7 +66,7 @@ export default function AgentList() {
       onSuccess: () => {
         queryClient.invalidateQueries({ queryKey: getListAgentsQueryKey() });
         queryClient.invalidateQueries({ queryKey: ["/api/agents/manage"] });
-        setForm({ name: "", email: "", role: "agent" });
+        setForm({ name: "", email: "", role: "agent", department: "" });
         setOpen(false);
         toast({ title: "Agent added", description: "The new team member is ready to be assigned tickets." });
       },
@@ -102,6 +109,27 @@ export default function AgentList() {
       toast({ title: isSalesperson ? "SalesDesk access enabled" : "SalesDesk access removed" });
     } catch (error) {
       toast({ title: "SalesDesk access update failed", description: error instanceof Error ? error.message : "Try again.", variant: "destructive" });
+    }
+  };
+
+  const handleDepartmentChange = async (agentId: number, department: string) => {
+    try {
+      const response = await fetch(getApiUrl(`/api/agents/${agentId}/department`), {
+        method: "PATCH",
+        headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ department }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body?.error || "Could not update the department.");
+      await queryClient.invalidateQueries({ queryKey: ["/api/agents/manage"] });
+      await queryClient.invalidateQueries({ queryKey: getListAgentsQueryKey() });
+      toast({ title: "Department updated" });
+    } catch (error) {
+      toast({
+        title: "Department update failed",
+        description: error instanceof Error ? error.message : "Try again.",
+        variant: "destructive",
+      });
     }
   };
 
@@ -172,6 +200,23 @@ export default function AgentList() {
                     </div>
                   </div>
                   {agent.isSalesperson && <Badge className="mt-3"><BadgeCheck className="mr-1 h-3 w-3" /> SalesDesk enabled</Badge>}
+                  {(user?.role === "admin" || user?.role === "supervisor") && !agent.isArchived ? (
+                    <div className="mt-4 space-y-1">
+                      <Label htmlFor={`agent-department-${agent.id}`}>Department</Label>
+                      <Select
+                        value={agent.department ?? "unassigned"}
+                        onValueChange={(department) => void handleDepartmentChange(agent.id, department)}
+                      >
+                        <SelectTrigger id={`agent-department-${agent.id}`}><SelectValue placeholder="Select department" /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="unassigned" disabled>Assign department</SelectItem>
+                          {departmentOptions.map(([value, label]) => (
+                            <SelectItem key={value} value={value}>{label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ) : <p className="mt-3 text-sm text-muted-foreground">Department: {departmentOptions.find(([value]) => value === agent.department)?.[1] ?? "Not assigned"}</p>}
                   <div className="mt-4 flex justify-end">
                     {!agent.isArchived && <Button variant="outline" size="sm" className="mr-2" onClick={() => void handlePresenceChange(agent.id, !agent.isOnline)}>
                       Mark {agent.isOnline ? "offline" : "online"}
@@ -215,12 +260,23 @@ export default function AgentList() {
                 </SelectContent>
               </Select>
             </div>
+            <div className="grid gap-2">
+              <Label>Department *</Label>
+              <Select value={form.department} onValueChange={(department) => setForm((current) => ({ ...current, department }))}>
+                <SelectTrigger><SelectValue placeholder="Select department" /></SelectTrigger>
+                <SelectContent>
+                  {departmentOptions.map(([value, label]) => (
+                    <SelectItem key={value} value={value}>{label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
             <Button
-              disabled={createAgent.isPending || !form.name.trim() || !form.email.trim()}
-              onClick={() => createAgent.mutate({ data: { name: form.name.trim(), email: form.email.trim(), role: form.role as "agent" | "admin" | "supervisor" } })}
+              disabled={createAgent.isPending || !form.name.trim() || !form.email.trim() || !form.department}
+              onClick={() => createAgent.mutate({ data: { name: form.name.trim(), email: form.email.trim(), role: form.role as "agent" | "admin" | "supervisor", department: form.department as "technical_support" | "software_support" | "scheduling" | "administrators" } })}
             >
               {createAgent.isPending ? "Adding..." : "Add agent"}
             </Button>

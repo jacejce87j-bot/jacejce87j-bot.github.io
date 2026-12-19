@@ -34,6 +34,8 @@ export interface TicketInput {
   /** @nullable */
   scheduledAt?: string | null;
   attachments?: TicketAttachment[];
+  /** @nullable */
+  ticketTemplateId?: number | null;
   templateData?: TicketTemplateValue[];
   /** @nullable */
   client?: string | null;

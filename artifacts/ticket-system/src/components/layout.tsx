@@ -84,6 +84,7 @@ export function AppLayout({ children }: LayoutProps) {
       items: [
         { href: "/", label: "Dashboard", icon: LayoutDashboard },
         { href: "/tickets", label: "Tickets", icon: Ticket },
+        { href: "/service-tickets", label: "Service Tickets", icon: ClipboardList },
       ],
     },
     {

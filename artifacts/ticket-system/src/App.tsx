@@ -23,6 +23,7 @@ import ReportBuilder from "@/pages/reports/builder";
 import TicketDetailsReport from "@/pages/reports/ticket-details";
 import KnowledgeBasePage from "@/pages/knowledge-base";
 import TicketDetail from "@/pages/tickets/[id]";
+import ServiceWorkflowPage from "@/pages/service-workflow";
 import NewTicket from "@/pages/tickets/new";
 import ContactDetail from "@/pages/contacts/[id]";
 import OrganizationDetail from "@/pages/organizations/[id]";
@@ -88,6 +89,7 @@ function AppRoutes() {
 
       <Route path="/" component={Dashboard} />
       <Route path="/tickets" component={TicketList} />
+      <Route path="/service-tickets" component={ServiceWorkflowPage} />
       <Route path="/tickets/new" component={TicketCreationRoute} />
       <Route path="/tickets/:id" component={TicketDetail} />
       <Route path="/contacts" component={ContactList} />

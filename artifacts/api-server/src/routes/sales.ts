@@ -68,6 +68,23 @@ const goalPeriods = ["weekly", "monthly", "quarterly"] as const satisfies readon
 const pipelineStageKinds = ["active", "won", "lost"] as const satisfies readonly SalesPipelineStageKind[];
 const isLeadership = (role: string | undefined) => role === "admin" || role === "supervisor";
 const isAdmin = (role: string | undefined) => role === "admin";
+const maxDealValue = 9_999_999_999.99;
+
+function calculatePricedStockTotal(
+  estimate: number,
+  allocations: Array<{ stockItemId: number; quantity: number }>,
+  items: Array<Pick<typeof salesCrmStockItemsTable.$inferSelect, "id" | "unitPriceExclVat" | "priceStatus">>,
+) {
+  const itemsById = new Map(items.map((item) => [item.id, item]));
+  let totalCents = 0;
+  for (const allocation of allocations) {
+    const item = itemsById.get(allocation.stockItemId);
+    if (!item || item.priceStatus !== "fixed" || item.unitPriceExclVat === null) return estimate;
+    totalCents += Math.round(item.unitPriceExclVat * 100) * allocation.quantity;
+  }
+  const total = totalCents / 100;
+  return Number.isFinite(total) && total <= maxDealValue ? total : estimate;
+}
 
 const dealStockAllocationSchema = z.object({
   stockItemId: z.number().int().positive(),
@@ -863,12 +880,12 @@ router.get("/options", async (req, res) => {
       sku: salesCrmStockItemsTable.code,
       code: salesCrmStockItemsTable.code,
       category: salesCrmStockItemsTable.category,
+      itemType: salesCrmStockItemsTable.itemType,
       unit: salesCrmStockItemsTable.unit,
       quantityOnHand: salesCrmStockItemsTable.quantityOnHand,
       unitPriceExclVat: salesCrmStockItemsTable.unitPriceExclVat,
       priceStatus: salesCrmStockItemsTable.priceStatus,
     }).from(salesCrmStockItemsTable).where(and(
-      eq(salesCrmStockItemsTable.itemType, "physical"),
       eq(salesCrmStockItemsTable.isDiscontinued, false),
     )).orderBy(asc(salesCrmStockItemsTable.name)),
   ]);
@@ -1146,15 +1163,20 @@ router.post("/leads/:id/convert", async (req, res) => {
       return { error: "organization_required" as const };
     }
 
+    let dealValue = parsed.data.value;
     if (parsed.data.stockAllocations.length) {
       const stockItemIds = parsed.data.stockAllocations.map((allocation) => allocation.stockItemId);
-      const stockItems = await tx.select({ id: salesCrmStockItemsTable.id }).from(salesCrmStockItemsTable)
+      const stockItems = await tx.select({
+        id: salesCrmStockItemsTable.id,
+        unitPriceExclVat: salesCrmStockItemsTable.unitPriceExclVat,
+        priceStatus: salesCrmStockItemsTable.priceStatus,
+      }).from(salesCrmStockItemsTable)
         .where(and(
           inArray(salesCrmStockItemsTable.id, stockItemIds),
-          eq(salesCrmStockItemsTable.itemType, "physical"),
           eq(salesCrmStockItemsTable.isDiscontinued, false),
         ));
       if (stockItems.length !== stockItemIds.length) return { error: "invalid_stock_item" as const };
+      dealValue = calculatePricedStockTotal(dealValue, parsed.data.stockAllocations, stockItems);
     }
 
     if (contactId === null && lead.email && organizationId !== undefined) {
@@ -1178,7 +1200,7 @@ router.post("/leads/:id/convert", async (req, res) => {
       title: parsed.data.title ?? `${lead.name} opportunity`,
       label: parsed.data.label,
       vehicleCount: parsed.data.vehicleCount,
-      value: parsed.data.value,
+      value: dealValue,
       currency: "ZAR",
       expectedCloseDate: parsed.data.expectedCloseDate ?? null,
       stage: pipelineStage.stageKey,
@@ -1224,7 +1246,7 @@ router.post("/leads/:id/convert", async (req, res) => {
               : result.error === "invalid_contact"
                 ? "Choose a contact belonging to the selected organization."
                 : result.error === "invalid_stock_item"
-                  ? "Choose stock items that still exist in the stock module."
+                  ? "Choose active items from the CRM Stock catalog."
                 : result.error === "invalid_pipeline"
                   ? "Choose an active sales pipeline."
                   : "Choose an active stage in the selected pipeline.";
@@ -1555,18 +1577,23 @@ router.post("/deals", async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: "Invalid deal details.", details: parsed.error.issues });
   const owner = await resolveOwnerAgentId(req, parsed.data.ownerAgentId);
   if ("error" in owner) return res.status(400).json({ error: owner.error });
+  let pricedItems: Array<Pick<typeof salesCrmStockItemsTable.$inferSelect, "id" | "unitPriceExclVat" | "priceStatus">> = [];
   if (parsed.data.stockAllocations.length) {
     const stockItemIds = parsed.data.stockAllocations.map((allocation) => allocation.stockItemId);
-    const stockItems = await db.select({ id: salesCrmStockItemsTable.id }).from(salesCrmStockItemsTable)
+    pricedItems = await db.select({
+      id: salesCrmStockItemsTable.id,
+      unitPriceExclVat: salesCrmStockItemsTable.unitPriceExclVat,
+      priceStatus: salesCrmStockItemsTable.priceStatus,
+    }).from(salesCrmStockItemsTable)
       .where(and(
         inArray(salesCrmStockItemsTable.id, stockItemIds),
-        eq(salesCrmStockItemsTable.itemType, "physical"),
         eq(salesCrmStockItemsTable.isDiscontinued, false),
       ));
-    if (stockItems.length !== stockItemIds.length) {
-      return res.status(400).json({ error: "Choose stock items that still exist in the stock module." });
+    if (pricedItems.length !== stockItemIds.length) {
+      return res.status(400).json({ error: "Choose active items from the CRM Stock catalog." });
     }
   }
+  const dealValue = calculatePricedStockTotal(parsed.data.value, parsed.data.stockAllocations, pricedItems);
 
   const [pipeline] = await db.select().from(salesPipelinesTable)
     .where(and(
@@ -1633,7 +1660,7 @@ router.post("/deals", async (req, res) => {
       title: parsed.data.title,
       label: parsed.data.label,
       vehicleCount: parsed.data.vehicleCount,
-      value: parsed.data.value,
+      value: dealValue,
       currency: parsed.data.currency,
       expectedCloseDate: parsed.data.expectedCloseDate ?? null,
       stage: pipelineStage.stageKey,
@@ -1888,7 +1915,6 @@ router.post("/deals/import", async (req, res) => {
   const availableStockItems = stockItemIds.length
     ? await db.select({ id: salesCrmStockItemsTable.id }).from(salesCrmStockItemsTable).where(and(
       inArray(salesCrmStockItemsTable.id, stockItemIds),
-      eq(salesCrmStockItemsTable.itemType, "physical"),
       eq(salesCrmStockItemsTable.isDiscontinued, false),
     ))
     : [];
@@ -1905,7 +1931,7 @@ router.post("/deals/import", async (req, res) => {
     const errors: string[] = [];
     if (!organization) errors.push(`Organization “${item.data.organization}” was not found or is archived.`);
     const invalidStockItems = item.data.stockAllocations.filter((allocation) => !availableStockItemIds.has(allocation.stockItemId));
-    if (invalidStockItems.length) errors.push("Choose stock items that still exist in the stock module.");
+    if (invalidStockItems.length) errors.push("Choose active items from the CRM Stock catalog.");
     const owner = await resolveOwnerAgentId(req, item.data.ownerAgentId);
     if ("error" in owner) errors.push(owner.error ?? "Choose an active salesperson.");
     if (organization) {

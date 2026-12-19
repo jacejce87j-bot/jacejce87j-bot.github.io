@@ -53,18 +53,9 @@ type StageKind = "active" | "won" | "lost";
 type GoalPeriod = "weekly" | "monthly" | "quarterly";
 type Organization = { id: number; name: string; isArchived?: boolean };
 type SalesAgent = { id: number; name: string; email: string };
-type StockItem = {
-  id: number;
-  name: string;
-  sku: string | null;
-  unit: string;
-  quantityOnHand: number;
-  category?: string;
-  unitPriceExclVat?: number | null;
-  priceStatus?: "fixed" | "on_request" | "not_listed";
-};
 type CrmStockItem = {
   id: number;
+  sku?: string | null;
   code: string;
   name: string;
   category: string;
@@ -151,7 +142,7 @@ type Options = {
   customerLeadCompanies: { id: number; name: string }[];
   contacts: { id: number; name: string; organizationId: number }[];
   agents: SalesAgent[];
-  stockItems: StockItem[];
+  stockItems: CrmStockItem[];
 };
 type Overview = {
   period: GoalPeriod;
@@ -325,6 +316,20 @@ function priceExclVat(item: Pick<CrmStockItem, "unitPriceExclVat" | "priceStatus
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(item.unitPriceExclVat);
+}
+
+function calculatePricedStockTotal(rows: StockAllocationDraft[], items: CrmStockItem[]) {
+  if (!rows.length) return null;
+  let totalCents = 0;
+  for (const row of rows) {
+    const item = items.find((candidate) => String(candidate.id) === row.stockItemId);
+    const quantity = Number(row.quantity);
+    if (!item || item.priceStatus !== "fixed" || item.unitPriceExclVat === null
+      || !Number.isSafeInteger(quantity) || quantity < 1) return null;
+    totalCents += Math.round(item.unitPriceExclVat * 100) * quantity;
+  }
+  const total = totalCents / 100;
+  return Number.isFinite(total) ? total : null;
 }
 
 function dateLabel(value: string | null | undefined) {
@@ -775,6 +780,15 @@ export default function SalesDesk() {
         setStockAdjustForm({ quantityDelta: "", reason: "" });
       },
     });
+  };
+
+  const updateDealStockAllocations = (stockAllocations: StockAllocationDraft[]) => {
+    const calculatedValue = calculatePricedStockTotal(stockAllocations, options?.stockItems ?? []);
+    setDealForm((current) => ({
+      ...current,
+      stockAllocations,
+      ...(calculatedValue === null ? {} : { value: calculatedValue.toFixed(2) }),
+    }));
   };
 
   const createDeal = (event: React.FormEvent) => {
@@ -1566,9 +1580,24 @@ export default function SalesDesk() {
                   <div className="space-y-2"><Label>Label</Label><Select value={dealForm.label} onValueChange={(label) => setDealForm({ ...dealForm, label })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="New">New</SelectItem><SelectItem value="Warm Lead">Warm Lead</SelectItem><SelectItem value="Hot">Hot</SelectItem></SelectContent></Select></div>
                   {!salesperson && <div className="space-y-2"><Label>Owner</Label><Select value={dealForm.ownerAgentId} onValueChange={(value) => setDealForm({ ...dealForm, ownerAgentId: value })}><SelectTrigger><SelectValue placeholder="Required if not a salesperson" /></SelectTrigger><SelectContent>{options?.agents.map((agent) => <SelectItem key={agent.id} value={String(agent.id)}>{agent.name}</SelectItem>)}</SelectContent></Select></div>}
                   <div className="space-y-2"><Label>Number of vehicles</Label><Input type="number" required min="0" step="1" value={dealForm.vehicleCount} onChange={(event) => setDealForm({ ...dealForm, vehicleCount: event.target.value })} /></div>
-                  <div className="space-y-2"><Label>Value (ZAR)</Label><Input type="number" min="0" step="0.01" value={dealForm.value} onChange={(event) => setDealForm({ ...dealForm, value: event.target.value })} /></div>
+                  <div className="space-y-2">
+                    <Label>Deal value (ZAR, excl. VAT)</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={dealForm.value}
+                      readOnly={calculatePricedStockTotal(dealForm.stockAllocations, options?.stockItems ?? []) !== null}
+                      onChange={(event) => setDealForm({ ...dealForm, value: event.target.value })}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      {calculatePricedStockTotal(dealForm.stockAllocations, options?.stockItems ?? []) !== null
+                        ? "Calculated from selected CRM catalog items and quantities."
+                        : "This is an estimate until all selected items have fixed CRM catalog prices."}
+                    </p>
+                  </div>
                   <div className="space-y-2"><Label>Expected close</Label><Input type="date" value={dealForm.expectedCloseDate} onChange={(event) => setDealForm({ ...dealForm, expectedCloseDate: event.target.value })} /></div>
-                  <div className="space-y-2 md:col-span-2 xl:col-span-6"><StockAllocationFields items={options?.stockItems ?? []} rows={dealForm.stockAllocations} onChange={(stockAllocations) => setDealForm({ ...dealForm, stockAllocations })} /></div>
+                  <div className="space-y-2 md:col-span-2 xl:col-span-6"><StockAllocationFields items={options?.stockItems ?? []} rows={dealForm.stockAllocations} onChange={updateDealStockAllocations} /></div>
                   <div className="flex items-end"><Button type="submit" disabled={mutation.isPending || (!dealForm.organizationId && !dealForm.customerLeadCompanyId) || (!salesperson && !dealForm.ownerAgentId) || !isValidCount(dealForm.vehicleCount) || !dealForm.stockAllocations.length || !areStockRowsValid(dealForm.stockAllocations)}><Plus className="mr-2 h-4 w-4" /> Create deal</Button></div>
                 </form>
               </CardContent>
@@ -2408,7 +2437,7 @@ function StockAllocationFields({
   rows,
   onChange,
 }: {
-  items: StockItem[];
+  items: CrmStockItem[];
   rows: StockAllocationDraft[];
   onChange: (rows: StockAllocationDraft[]) => void;
 }) {
@@ -2416,7 +2445,7 @@ function StockAllocationFields({
   const hasAvailableItem = items.some((item) => !selectedIds.includes(String(item.id)));
   return (
     <div className="space-y-2">
-      <Label>Product / Stock item requirements *</Label>
+      <Label>Product / CRM stock item requirements *</Label>
       {rows.map((row, index) => {
         const availableItems = items.filter((item) =>
           row.stockItemId === String(item.id) || !selectedIds.includes(String(item.id)),
@@ -2425,7 +2454,7 @@ function StockAllocationFields({
           <div key={index} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_120px_auto]">
             <Select value={row.stockItemId} onValueChange={(stockItemId) => onChange(rows.map((item, rowIndex) => rowIndex === index ? { ...item, stockItemId } : item))}>
               <SelectTrigger><SelectValue placeholder="Choose stock item" /></SelectTrigger>
-              <SelectContent className="max-h-72 overflow-y-auto">{availableItems.map((item) => <SelectItem key={item.id} value={String(item.id)}>{item.name}{item.sku ? ` · ${item.sku}` : ""} · on hand: {item.quantityOnHand}</SelectItem>)}</SelectContent>
+              <SelectContent className="max-h-72 overflow-y-auto">{availableItems.map((item) => <SelectItem key={item.id} value={String(item.id)}>{item.name} · {item.code} · {item.category} · {item.itemType} · {item.itemType === "physical" ? `on hand: ${item.quantityOnHand} · ` : ""}{priceExclVat(item)}</SelectItem>)}</SelectContent>
             </Select>
             <Input type="number" min="1" step="1" required aria-label="Allocated quantity" placeholder="Quantity" value={row.quantity} onChange={(event) => onChange(rows.map((item, rowIndex) => rowIndex === index ? { ...item, quantity: event.target.value } : item))} />
             <Button type="button" variant="outline" onClick={() => onChange(rows.filter((_, rowIndex) => rowIndex !== index))}>Remove</Button>
@@ -2434,7 +2463,7 @@ function StockAllocationFields({
       })}
       <div className="flex flex-wrap items-center gap-3">
         <Button type="button" variant="outline" size="sm" disabled={!hasAvailableItem} onClick={() => onChange([...rows, { stockItemId: "", quantity: "" }])}>Add stock item</Button>
-        <span className="text-xs text-muted-foreground">Add at least one item. Quantities are requirements only; on-hand inventory is not deducted.</span>
+        <span className="text-xs text-muted-foreground">Select products and installation services from the CRM catalog. Quantities are requirements only; on-hand inventory is not deducted.</span>
       </div>
     </div>
   );

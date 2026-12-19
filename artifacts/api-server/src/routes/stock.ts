@@ -3,6 +3,7 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   db,
+  agentsTable,
   fieldAgentStockTable,
   fieldAgentsTable,
   stockItemsTable,
@@ -65,7 +66,15 @@ router.get("/stock", async (_req, res) => {
 
 router.get("/stock/field-agents", async (_req, res) => {
   try {
-    const agents = await db.select().from(fieldAgentsTable).orderBy(asc(fieldAgentsTable.name));
+    const agents = await db.select({
+      id: fieldAgentsTable.id,
+      agentId: fieldAgentsTable.agentId,
+      name: fieldAgentsTable.name,
+      userId: fieldAgentsTable.userId,
+      agentEmail: agentsTable.email,
+    }).from(fieldAgentsTable)
+      .leftJoin(agentsTable, eq(fieldAgentsTable.agentId, agentsTable.id))
+      .orderBy(asc(fieldAgentsTable.name));
     const balances = await db
       .select({
         fieldAgentId: fieldAgentStockTable.fieldAgentId,

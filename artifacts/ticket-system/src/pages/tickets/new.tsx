@@ -48,6 +48,7 @@ const formSchema = z.object({
   priority: z.enum(["low", "normal", "high", "urgent"]),
   type: z.enum(["question", "incident", "problem", "task"]),
   channel: z.enum(["email", "chat", "phone", "web", "api"]),
+  department: z.string().min(1, "Department is required"),
   requesterId: z.coerce.number().optional().nullable(),
   assigneeId: z.coerce.number().optional().nullable(),
   organizationId: z.coerce.number().optional().nullable(),
@@ -75,6 +76,12 @@ const REQUIRED_TEMPLATE_FIELD_ALIASES = [
   ['trackingid', 'trackingimei', 'trackingdeviceid', 'trackingserialnumber'],
   ['trackingcell', 'trackingcellno', 'trackingcellnumber', 'trackingcellnum'],
 ];
+const departmentOptions = [
+  ["technical_support", "Technical Support"],
+  ["software_support", "Software Support"],
+  ["scheduling", "Scheduling"],
+  ["administrators", "Administrators"],
+] as const;
 
 const isRequiredTemplateField = (field: { key?: string; label?: string; name?: string }) => {
   const names = [field.key, field.label, field.name]
@@ -102,6 +109,7 @@ export default function NewTicket() {
 
   const [templateFields, setTemplateFields] = useState<any[] | null>(null);
   const [templateFieldValues, setTemplateFieldValues] = useState<Record<string,string>>({});
+  const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
   const [trackingDeviceTypes, setTrackingDeviceTypes] = useState<Array<{ id: number; name: string }>>([]);
   const [cameraDeviceTypes, setCameraDeviceTypes] = useState<Array<{ id: number; name: string }>>([]);
   const [ticketAttachments, setTicketAttachments] = useState<TicketAttachment[]>([]);
@@ -251,6 +259,7 @@ export default function NewTicket() {
       priority: "normal",
       type: "question",
       channel: "web",
+      department: "",
       requesterId: null,
       assigneeId: null,
       organizationId: null,
@@ -260,6 +269,8 @@ export default function NewTicket() {
   });
 
   const selectedOrganizationId = form.watch("organizationId");
+  const selectedDepartment = form.watch("department");
+  const departmentAgents = agents.filter((agent) => agent.department === selectedDepartment);
   const organizationSitesQuery = useQuery({
     queryKey: ["organization-sites", selectedOrganizationId],
     enabled: Number.isSafeInteger(selectedOrganizationId) && Number(selectedOrganizationId) > 0,
@@ -284,8 +295,12 @@ export default function NewTicket() {
         toast({ title: "Ticket created successfully" });
         setLocation(`/tickets/${data.id}`);
       },
-      onError: () => {
-        toast({ title: "Failed to create ticket", variant: "destructive" });
+      onError: (error) => {
+        toast({
+          title: "Failed to create ticket",
+          description: error instanceof Error ? error.message : "Please try again.",
+          variant: "destructive",
+        });
       }
     }
   });
@@ -346,6 +361,7 @@ export default function NewTicket() {
           label: String(field.label || field.name || field.key || "Field"),
           value: templateFieldValues[field.key] ?? "",
         })),
+        ticketTemplateId: selectedTemplateId,
         attachments: ticketAttachments,
         scheduledAt: data.scheduledAt ? new Date(data.scheduledAt).toISOString() : null,
       } as any,
@@ -414,12 +430,14 @@ export default function NewTicket() {
                         if (!value) {
                           setTemplateFields(null);
                           setTemplateFieldValues({});
+                          setSelectedTemplateId(null);
                           form.setValue("description", "", { shouldDirty: true });
                           return;
                         }
 
                         const template = templates.find((candidate) => candidate.id.toString() === value) as any;
                         if (template) {
+                          setSelectedTemplateId(template.id);
                           const explicitFields = Array.isArray(template.fields) ? template.fields : [];
                           const sourceFields = explicitFields.length
                             ? explicitFields
@@ -692,6 +710,33 @@ export default function NewTicket() {
 
                   <FormField
                     control={form.control}
+                    name="department"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Department *</FormLabel>
+                        <Select
+                          value={field.value}
+                          onValueChange={(value) => {
+                            field.onChange(value);
+                            form.setValue("assigneeId", null, { shouldDirty: true, shouldValidate: true });
+                          }}
+                        >
+                          <FormControl>
+                            <SelectTrigger><SelectValue placeholder="Select department" /></SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            {departmentOptions.map(([value, label]) => (
+                              <SelectItem key={value} value={value}>{label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
                     name="assigneeId"
                     render={({ field }) => (
                       <FormItem>
@@ -701,19 +746,22 @@ export default function NewTicket() {
                           value={field.value ? field.value.toString() : "none"}
                         >
                           <FormControl>
-                            <SelectTrigger>
-                              <SelectValue placeholder="Select assignee" />
+                            <SelectTrigger disabled={!selectedDepartment}>
+                              <SelectValue placeholder={selectedDepartment ? "Select assignee" : "Choose department first"} />
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
                             <SelectItem value="none">Select assignee</SelectItem>
-                            {agents?.map(agent => (
+                            {departmentAgents.map(agent => (
                               <SelectItem key={agent.id} value={agent.id.toString()}>
                                 {agent.name}
                               </SelectItem>
                             ))}
                           </SelectContent>
                         </Select>
+                        {selectedDepartment && !departmentAgents.length && (
+                          <p className="text-sm text-destructive">No staff are assigned to this department yet. Set their departments on the Agents page.</p>
+                        )}
                         <FormMessage />
                       </FormItem>
                     )}

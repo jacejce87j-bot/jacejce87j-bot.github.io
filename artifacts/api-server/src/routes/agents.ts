@@ -4,6 +4,8 @@ import { agentPushTokensTable, agentsTable, ticketsTable } from "@workspace/db";
 import { eq, count, sql } from "drizzle-orm";
 import { CreateAgentBody, UpdateAgentBody, UpdateAgentParams, GetAgentParams } from "@workspace/api-zod";
 import { z } from "zod";
+import { departmentValues } from "../lib/ticket-job-cards";
+import { syncTechnicalFieldAgent } from "../lib/agent-field-agents";
 
 const router = Router();
 const pushTokenSchema = z.object({
@@ -77,6 +79,7 @@ router.get("/manage", async (req, res) => {
     name: agent.name,
     email: agent.email,
     role: agent.role,
+    department: agent.department,
     avatarUrl: agent.avatarUrl,
     isOnline: agent.isOnline,
     openTicketCount: countMap.get(agent.id) ?? 0,
@@ -146,6 +149,7 @@ router.get("/", async (req, res) => {
     name: a.name,
     email: a.email,
     role: a.role,
+    department: a.department,
     avatarUrl: a.avatarUrl,
     isOnline: a.isOnline,
     openTicketCount: countMap.get(a.id) ?? 0,
@@ -156,12 +160,41 @@ router.get("/", async (req, res) => {
 
 router.post("/", async (req, res) => {
   const body = CreateAgentBody.parse(req.body);
-  const [agent] = await db.insert(agentsTable).values(body).returning();
+  const agent = await db.transaction(async (tx) => {
+    const [created] = await tx.insert(agentsTable).values(body).returning();
+    if (created.department === "technical_support") {
+      await syncTechnicalFieldAgent(tx, created);
+    }
+    return created;
+  });
   res.status(201).json({
     ...agent,
     openTicketCount: 0,
     createdAt: agent.createdAt.toISOString(),
   });
+});
+
+router.patch("/:id/department", async (req, res) => {
+  if (!["admin", "supervisor"].includes(req.user?.role ?? "")) {
+    return res.status(403).json({ error: "Admin or Supervisor access required." });
+  }
+  const id = Number(req.params.id);
+  const parsed = z.object({ department: z.enum(departmentValues) }).strict().safeParse(req.body);
+  if (!Number.isSafeInteger(id) || id < 1 || !parsed.success) {
+    return res.status(400).json({ error: "Select a valid department for this staff member." });
+  }
+  const agent = await db.transaction(async (tx) => {
+    const [updated] = await tx.update(agentsTable)
+      .set({ department: parsed.data.department, updatedAt: new Date() })
+      .where(eq(agentsTable.id, id))
+      .returning();
+    if (updated?.department === "technical_support") {
+      await syncTechnicalFieldAgent(tx, updated);
+    }
+    return updated;
+  });
+  if (!agent) return res.status(404).json({ error: "Agent not found." });
+  res.json({ data: agent });
 });
 
 router.get("/:id", async (req, res) => {
@@ -182,7 +215,13 @@ router.get("/:id", async (req, res) => {
 router.patch("/:id", async (req, res) => {
   const { id } = UpdateAgentParams.parse({ id: Number(req.params.id) });
   const body = UpdateAgentBody.parse(req.body);
-  const [agent] = await db.update(agentsTable).set(body).where(eq(agentsTable.id, id)).returning();
+  const agent = await db.transaction(async (tx) => {
+    const [updated] = await tx.update(agentsTable).set(body).where(eq(agentsTable.id, id)).returning();
+    if (updated?.department === "technical_support") {
+      await syncTechnicalFieldAgent(tx, updated);
+    }
+    return updated;
+  });
   if (!agent) return res.status(404).json({ error: "Agent not found" });
   res.json({ ...agent, createdAt: agent.createdAt.toISOString() });
 });

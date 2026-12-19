@@ -90,6 +90,9 @@ $requirements = [ordered]@{
     '20261028_ticket_template_values.sql' = [ordered]@{
         tickets = @('template_data')
     }
+    '20261220_ticket_template_link.sql' = [ordered]@{
+        tickets = @('ticket_template_id')
+    }
     '20261029_organization_sites.sql' = [ordered]@{
         organization_sites = @('id', 'organization_id', 'name', 'address', 'created_at', 'updated_at')
         tickets            = @('site_id', 'site_name', 'site_address')

@@ -19,7 +19,10 @@ type StockItem = {
 
 type FieldAgent = {
   id: number;
+  agentId: number | null;
+  agentEmail: string | null;
   name: string;
+  userId: string | null;
   inventory: {
     stockItemId: number;
     stockItemName: string;
@@ -27,6 +30,13 @@ type FieldAgent = {
     unit: string;
     quantityOnHand: number;
   }[];
+};
+
+type TechnicianAccount = {
+  id: string;
+  email: string | null;
+  firstName: string | null;
+  lastName: string | null;
 };
 
 type StockMovement = {
@@ -44,8 +54,8 @@ export default function StockPage() {
   const canManageStock = ["admin", "supervisor"].includes(user?.role ?? "");
   const [items, setItems] = useState<StockItem[]>([]);
   const [fieldAgents, setFieldAgents] = useState<FieldAgent[]>([]);
+  const [technicianAccounts, setTechnicianAccounts] = useState<TechnicianAccount[]>([]);
   const [form, setForm] = useState({ name: "", sku: "", unit: "units", initialQuantity: "0" });
-  const [fieldAgentName, setFieldAgentName] = useState("");
   const [transfer, setTransfer] = useState({ fieldAgentId: "", stockItemId: "", quantity: "1" });
   const [returnQuantities, setReturnQuantities] = useState<Record<string, string>>({});
   const [countedQuantities, setCountedQuantities] = useState<Record<number, string>>({});
@@ -62,15 +72,20 @@ export default function StockPage() {
     try {
       const response = await fetch(getApiUrl("/api/stock"), { headers: getAuthHeaders() });
       const agentsResponse = await fetch(getApiUrl("/api/stock/field-agents"), { headers: getAuthHeaders() });
-      const [payload, agentsPayload] = await Promise.all([
+      const techniciansResponse = canManageStock
+        ? await fetch(getApiUrl("/api/service-workflow/technicians"), { headers: getAuthHeaders() })
+        : null;
+      const [payload, agentsPayload, techniciansPayload] = await Promise.all([
         response.json().catch(() => ({})),
         agentsResponse.json().catch(() => ({})),
+        techniciansResponse?.json().catch(() => ({})) ?? Promise.resolve({}),
       ]);
-      if (!response.ok || !agentsResponse.ok) {
-        throw new Error(payload.error || agentsPayload.error || "Unable to load stock.");
+      if (!response.ok || !agentsResponse.ok || (techniciansResponse && !techniciansResponse.ok)) {
+        throw new Error(payload.error || agentsPayload.error || techniciansPayload.error || "Unable to load stock.");
       }
       setItems(payload.data ?? []);
       setFieldAgents(agentsPayload.data ?? []);
+      setTechnicianAccounts(techniciansPayload.users ?? []);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Unable to load stock.");
     } finally {
@@ -80,7 +95,7 @@ export default function StockPage() {
 
   useEffect(() => {
     void loadItems();
-  }, []);
+  }, [canManageStock]);
 
   const createItem = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -110,24 +125,22 @@ export default function StockPage() {
     }
   };
 
-  const createFieldAgent = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const linkTechnicianAccount = async (fieldAgent: FieldAgent, userId: string) => {
     setSaving(true);
     setError(null);
     setNotice(null);
     try {
-      const response = await fetch(getApiUrl("/api/stock/field-agents"), {
-        method: "POST",
+      const response = await fetch(getApiUrl(`/api/service-workflow/technicians/${fieldAgent.id}/user`), {
+        method: "PATCH",
         headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
-        body: JSON.stringify({ name: fieldAgentName.trim() }),
+        body: JSON.stringify({ userId: userId || null }),
       });
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.error || "Unable to add Field Agent.");
-      setFieldAgentName("");
-      setNotice("Field Agent added.");
+      if (!response.ok) throw new Error(payload.error || "Unable to link the Technician account.");
+      setNotice(userId ? `Login linked to ${fieldAgent.name}.` : `Login unlinked from ${fieldAgent.name}.`);
       await loadItems();
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Unable to add Field Agent.");
+      setError(saveError instanceof Error ? saveError.message : "Unable to link the Technician account.");
     } finally {
       setSaving(false);
     }
@@ -284,27 +297,44 @@ export default function StockPage() {
           <Card>
             <CardHeader><CardTitle>Field Agents</CardTitle></CardHeader>
             <CardContent className="space-y-4">
-              <form onSubmit={createFieldAgent} className="flex gap-2">
-                <div className="flex-1 space-y-2">
-                  <Label htmlFor="field-agent-name">Field Agent name</Label>
-                  <Input
-                    id="field-agent-name"
-                    required
-                    maxLength={160}
-                    value={fieldAgentName}
-                    onChange={(event) => setFieldAgentName(event.target.value)}
-                    placeholder="Enter Field Agent name"
-                  />
-                </div>
-                <Button type="submit" className="mt-auto" disabled={saving || !fieldAgentName.trim()}>
-                  {saving ? "Saving..." : "Add"}
-                </Button>
-              </form>
+              <p className="text-sm text-muted-foreground">
+                Technician stock profiles are created automatically from Technical Support Agent profiles.
+              </p>
               {fieldAgents.length ? (
                 <div className="space-y-3">
                   {fieldAgents.map((agent) => (
                     <div key={agent.id} className="rounded-md border p-3">
                       <h3 className="font-medium">{agent.name}</h3>
+                      {agent.agentId ? (
+                        <div className="mt-2 space-y-1 text-sm text-muted-foreground">
+                          <p>Linked Agent profile: {agent.agentEmail || `#${agent.agentId}`}</p>
+                          {agent.userId
+                            ? <p>Technician login linked automatically.</p>
+                            : <p>Create an active Agent login with this email; it will be linked automatically.</p>}
+                        </div>
+                      ) : <div className="mt-3 max-w-md space-y-1">
+                        <Label htmlFor={`field-agent-user-${agent.id}`}>Technician sign-in</Label>
+                        <Select
+                          value={agent.userId ?? "unlinked"}
+                          onValueChange={(value) => void linkTechnicianAccount(agent, value === "unlinked" ? "" : value)}
+                          disabled={saving}
+                        >
+                          <SelectTrigger id={`field-agent-user-${agent.id}`}>
+                            <SelectValue placeholder="Link an Agent login" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="unlinked">Not linked</SelectItem>
+                            {technicianAccounts
+                              .filter((account) => !fieldAgents.some((other) => other.id !== agent.id && other.userId === account.id))
+                              .map((account) => (
+                                <SelectItem key={account.id} value={account.id}>
+                                  {[account.firstName, account.lastName].filter(Boolean).join(" ") || account.email || "Agent"}{account.email ? ` · ${account.email}` : ""}
+                                </SelectItem>
+                              ))}
+                          </SelectContent>
+                        </Select>
+                        {!agent.userId && <p className="text-xs text-muted-foreground">Link an active Agent account before assigning Job Cards.</p>}
+                      </div>}
                       {agent.inventory.some((balance) => balance.quantityOnHand > 0) ? (
                         <ul className="mt-2 space-y-1 text-sm text-muted-foreground">
                           {agent.inventory.filter((balance) => balance.quantityOnHand > 0).map((balance) => (

@@ -71,11 +71,22 @@ export const AgentRole = {
   supervisor: 'supervisor',
 } as const;
 
+export type SupportDepartment = typeof SupportDepartment[keyof typeof SupportDepartment];
+
+export const SupportDepartment = {
+  technical_support: 'technical_support',
+  software_support: 'software_support',
+  scheduling: 'scheduling',
+  administrators: 'administrators',
+} as const;
+
 export interface Agent {
   id: number;
   name: string;
   email: string;
   role: AgentRole;
+  /** @nullable */
+  department?: SupportDepartment | null;
   /** @nullable */
   avatarUrl?: string | null;
   isOnline?: boolean;
@@ -154,6 +165,8 @@ export interface Ticket {
   type: TicketType;
   channel: TicketChannel;
   /** @nullable */
+  department?: SupportDepartment | null;
+  /** @nullable */
   assigneeId?: number | null;
   assignee?: Agent;
   /** @nullable */
@@ -182,6 +195,7 @@ export interface Ticket {
   /** @nullable */
   mergedIntoId?: number | null;
   attachments?: TicketAttachment[];
+  ticketTemplateId?: number | null;
   templateData?: TicketTemplateValue[];
   /** @nullable */
   client?: string | null;
@@ -278,6 +292,8 @@ export interface TicketInput {
   type: TicketInputType;
   channel: TicketInputChannel;
   /** @nullable */
+  department?: SupportDepartment | null;
+  /** @nullable */
   assigneeId?: number | null;
   /** @nullable */
   requesterId?: number | null;
@@ -291,6 +307,7 @@ export interface TicketInput {
   /** @nullable */
   scheduledAt?: string | null;
   attachments?: TicketAttachment[];
+  ticketTemplateId?: number | null;
   templateData?: TicketTemplateValue[];
   /** @nullable */
   client?: string | null;
@@ -379,6 +396,8 @@ export interface TicketUpdate {
   type?: TicketUpdateType;
   channel?: TicketUpdateChannel;
   /** @nullable */
+  department?: SupportDepartment | null;
+  /** @nullable */
   assigneeId?: number | null;
   /** @nullable */
   requesterId?: number | null;
@@ -391,6 +410,7 @@ export interface TicketUpdate {
   dueAt?: string | null;
   /** @nullable */
   scheduledAt?: string | null;
+  ticketTemplateId?: number | null;
   templateData?: TicketTemplateValue[];
   /** @nullable */
   satisfaction?: string | null;
@@ -697,6 +717,7 @@ export interface AgentInput {
   name: string;
   email: string;
   role?: AgentInputRole;
+  department?: SupportDepartment;
 }
 
 export type AgentUpdateRole = typeof AgentUpdateRole[keyof typeof AgentUpdateRole];

@@ -22,6 +22,7 @@ import stockRouter from "./stock";
 import auditEventsRouter from "./audit-events";
 import salesRouter from "./sales";
 import serviceWorkflowRouter from "./service-workflow";
+import wixWebsiteLeadsRouter from "./wix-website-leads";
 import { requireSalesAccess, restrictSalespersonToSales } from "../middlewares/requireSalesAccess";
 
 const router: IRouter = Router();
@@ -29,6 +30,7 @@ const router: IRouter = Router();
 router.use(healthRouter);
 router.use(authRouter);
 router.use(usersRouter);
+router.use("/integrations/wix", wixWebsiteLeadsRouter);
 router.use("/sales", requireAuth, requireSalesAccess, salesRouter);
 router.use(restrictSalespersonToSales);
 router.use(requireAuth, requireStaff, storageRouter);

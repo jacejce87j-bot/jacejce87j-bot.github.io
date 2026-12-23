@@ -262,6 +262,21 @@ export const salesLeadsTable = pgTable(
   ],
 );
 
+export const wixWebsiteLeadSubmissionsTable = pgTable(
+  "wix_website_lead_submissions",
+  {
+    id: serial("id").primaryKey(),
+    provider: varchar("provider", { length: 40 }).notNull().default("wix"),
+    submissionId: varchar("submission_id", { length: 255 }).notNull(),
+    leadId: integer("lead_id").references(() => salesLeadsTable.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("wix_website_lead_submissions_provider_submission_unique").on(table.provider, table.submissionId),
+    index("wix_website_lead_submissions_lead_idx").on(table.leadId),
+  ],
+);
+
 export const salesLeadActivitiesTable = pgTable(
   "sales_lead_activities",
   {

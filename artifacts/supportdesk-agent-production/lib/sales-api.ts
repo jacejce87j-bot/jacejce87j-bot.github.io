@@ -3,8 +3,14 @@ import { fetchWithFallback } from '@/lib/api';
 
 type AuthUserResponse = {
   user?: {
+    role?: 'agent' | 'admin' | 'supervisor';
     isSalesperson?: boolean;
   } | null;
+};
+
+export type MobileModuleAccess = {
+  hasSalesDeskAccess: boolean;
+  isManager: boolean;
 };
 
 function getErrorMessage(payload: unknown, fallback: string) {
@@ -16,7 +22,7 @@ function getErrorMessage(payload: unknown, fallback: string) {
   return fallback;
 }
 
-export async function getIsSalesperson() {
+export async function getMobileModuleAccess(): Promise<MobileModuleAccess> {
   const token = await tokenStorage.getItem('userToken');
   if (!token) throw new Error('Your session has expired. Please sign in again.');
 
@@ -31,7 +37,12 @@ export async function getIsSalesperson() {
   if (typeof payload.user.isSalesperson !== 'boolean') {
     throw new Error('The server did not return your SalesDesk access status.');
   }
-  return payload.user.isSalesperson;
+  const isManager =
+    payload.user.role === 'admin' || payload.user.role === 'supervisor';
+  return {
+    hasSalesDeskAccess: isManager || payload.user.isSalesperson,
+    isManager,
+  };
 }
 
 export async function salesRequest<T>(path: string, options: RequestInit = {}): Promise<T> {

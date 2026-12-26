@@ -8,21 +8,22 @@ import { Tabs } from 'expo-router';
 import { NativeTabs } from 'expo-router/unstable-native-tabs';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
-import { getIsSalesperson } from '@/lib/sales-api';
+import { getMobileModuleAccess, type MobileModuleAccess } from '@/lib/sales-api';
 
 // IMPORTANT: iOS 26 uses NativeTabs for native tabs with liquid glass support.
 // NativeTabs intentionally does NOT use custom design tokens — liquid glass
 // is a system-level appearance provided by iOS and cannot be overridden.
 // Custom brand colors are applied only on the ClassicTabLayout path (older iOS / Android / web).
-function NativeTabLayout({ isSalesperson }: { isSalesperson: boolean }) {
+function NativeTabLayout({ access }: { access: MobileModuleAccess }) {
   return (
     <NativeTabs>
-      {isSalesperson ? (
+      {access.hasSalesDeskAccess ? (
         <NativeTabs.Trigger name="sales">
           <NativeTabs.Trigger.Icon sf={{ default: 'chart.bar', selected: 'chart.bar.fill' }} />
           <NativeTabs.Trigger.Label>Sales CRM</NativeTabs.Trigger.Label>
         </NativeTabs.Trigger>
-      ) : (
+      ) : null}
+      {access.isManager || !access.hasSalesDeskAccess ? (
         <>
           <NativeTabs.Trigger name="index">
             <NativeTabs.Trigger.Icon sf={{ default: 'house', selected: 'house.fill' }} />
@@ -32,17 +33,21 @@ function NativeTabLayout({ isSalesperson }: { isSalesperson: boolean }) {
             <NativeTabs.Trigger.Icon sf={{ default: 'plus.circle', selected: 'plus.circle.fill' }} />
             <NativeTabs.Trigger.Label>Create ticket</NativeTabs.Trigger.Label>
           </NativeTabs.Trigger>
+          <NativeTabs.Trigger name="job-cards">
+            <NativeTabs.Trigger.Icon sf={{ default: 'wrench.and.screwdriver', selected: 'wrench.and.screwdriver.fill' }} />
+            <NativeTabs.Trigger.Label>Job Cards</NativeTabs.Trigger.Label>
+          </NativeTabs.Trigger>
           <NativeTabs.Trigger name="stock">
             <NativeTabs.Trigger.Icon sf={{ default: 'shippingbox', selected: 'shippingbox.fill' }} />
             <NativeTabs.Trigger.Label>Stock</NativeTabs.Trigger.Label>
           </NativeTabs.Trigger>
         </>
-      )}
+      ) : null}
     </NativeTabs>
   );
 }
 
-function ClassicTabLayout({ isSalesperson }: { isSalesperson: boolean }) {
+function ClassicTabLayout({ access }: { access: MobileModuleAccess }) {
   const colors = useColors();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
@@ -86,7 +91,7 @@ function ClassicTabLayout({ isSalesperson }: { isSalesperson: boolean }) {
           ) : null,
       }}
     >
-      {isSalesperson ? (
+      {access.hasSalesDeskAccess ? (
         <Tabs.Screen
           name="sales"
           options={{
@@ -95,7 +100,8 @@ function ClassicTabLayout({ isSalesperson }: { isSalesperson: boolean }) {
             tabBarIcon: ({ color }) => <Feather name="bar-chart-2" size={22} color={color} />,
           }}
         />
-      ) : (
+      ) : null}
+      {access.isManager || !access.hasSalesDeskAccess ? (
         <>
           <Tabs.Screen
             name="index"
@@ -118,6 +124,14 @@ function ClassicTabLayout({ isSalesperson }: { isSalesperson: boolean }) {
             }}
           />
           <Tabs.Screen
+            name="job-cards"
+            options={{
+              title: 'Job Cards',
+              headerShown: false,
+              tabBarIcon: ({ color }) => <Feather name="tool" size={22} color={color} />,
+            }}
+          />
+          <Tabs.Screen
             name="stock"
             options={{
               title: 'Stock',
@@ -125,23 +139,23 @@ function ClassicTabLayout({ isSalesperson }: { isSalesperson: boolean }) {
             }}
           />
         </>
-      )}
+      ) : null}
     </Tabs>
   );
 }
 
 export default function TabLayout() {
-  const [isSalesperson, setIsSalesperson] = useState<boolean | null>(null);
+  const [access, setAccess] = useState<MobileModuleAccess | null>(null);
   const [accessError, setAccessError] = useState<string | null>(null);
 
   const checkAccess = useCallback(async () => {
     setAccessError(null);
-    setIsSalesperson(null);
+    setAccess(null);
     try {
-      setIsSalesperson(await getIsSalesperson());
+      setAccess(await getMobileModuleAccess());
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unable to verify account access.';
-      console.error('Unable to verify mobile SalesDesk access:', error);
+      console.error('Unable to verify mobile module access:', error);
       setAccessError(message);
     }
   }, []);
@@ -161,11 +175,11 @@ export default function TabLayout() {
       </View>
     );
   }
-  if (isSalesperson === null) {
+  if (access === null) {
     return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator /></View>;
   }
   if (isLiquidGlassAvailable()) {
-    return <NativeTabLayout isSalesperson={isSalesperson} />;
+    return <NativeTabLayout access={access} />;
   }
-  return <ClassicTabLayout isSalesperson={isSalesperson} />;
+  return <ClassicTabLayout access={access} />;
 }

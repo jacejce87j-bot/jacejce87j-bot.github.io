@@ -570,6 +570,15 @@ router.get("/", async (req, res) => {
         .where(inArray(serviceJobCardsTable.ticketId, rows.map((row) => row.ticket.id)))
         .orderBy(desc(serviceJobCardsTable.cardNumber))
       : [];
+    const fieldAgentIds = [...new Set(
+      cardRows.flatMap((card) => card.fieldAgentId == null ? [] : [card.fieldAgentId]),
+    )];
+    const fieldAgentRows = fieldAgentIds.length
+      ? await db.select({ id: fieldAgentsTable.id, name: fieldAgentsTable.name })
+        .from(fieldAgentsTable)
+        .where(inArray(fieldAgentsTable.id, fieldAgentIds))
+      : [];
+    const fieldAgentNames = new Map(fieldAgentRows.map((agent) => [agent.id, agent.name]));
     const lastCardByTicket = new Map<number, typeof cardRows[number]>();
     for (const card of cardRows) {
       if (!lastCardByTicket.has(card.ticketId)) lastCardByTicket.set(card.ticketId, card);
@@ -593,6 +602,9 @@ router.get("/", async (req, res) => {
           status: lastCard.status,
           scheduledAt: lastCard.scheduledAt,
           fieldAgentId: lastCard.fieldAgentId,
+          fieldAgentName: lastCard.fieldAgentId == null
+            ? null
+            : fieldAgentNames.get(lastCard.fieldAgentId) ?? null,
         } : null,
       };
     });

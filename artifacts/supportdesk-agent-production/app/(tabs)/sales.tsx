@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
-import { getIsSalesperson, salesRequest } from '@/lib/sales-api';
+import { getMobileModuleAccess, salesRequest } from '@/lib/sales-api';
 
 type SalesDeal = {
   id: number;
@@ -135,7 +135,7 @@ export default function SalesScreen() {
   const [followUps, setFollowUps] = useState<FollowUp[]>([]);
   const [report, setReport] = useState<SalesReport | null>(null);
   const [search, setSearch] = useState('');
-  const [isSalesperson, setIsSalesperson] = useState<boolean | null>(null);
+  const [hasSalesDeskAccess, setHasSalesDeskAccess] = useState<boolean | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -163,8 +163,8 @@ export default function SalesScreen() {
     else setIsLoading(true);
     setError(null);
     try {
-      const allowed = await getIsSalesperson();
-      setIsSalesperson(allowed);
+      const { hasSalesDeskAccess: allowed } = await getMobileModuleAccess();
+      setHasSalesDeskAccess(allowed);
       if (!allowed) return;
 
       const [dealPayload, leadPayload, calendarPayload, reportPayload] = await Promise.all([
@@ -327,15 +327,15 @@ export default function SalesScreen() {
     return <View style={[styles.center, { backgroundColor: colors.background }]}><ActivityIndicator color={colors.primary} /></View>;
   }
 
-  if (isSalesperson !== true) {
+  if (hasSalesDeskAccess !== true) {
     return (
       <View style={[styles.center, { backgroundColor: colors.background, padding: 28 }]}>
         <Feather name="lock" size={30} color={colors.mutedForeground} />
         <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
-          {isSalesperson === false ? 'SalesDesk access required' : 'Unable to verify SalesDesk access'}
+          {hasSalesDeskAccess === false ? 'SalesDesk access required' : 'Unable to verify SalesDesk access'}
         </Text>
         <Text style={[styles.muted, { color: colors.mutedForeground, textAlign: 'center' }]}>
-          {isSalesperson === false
+          {hasSalesDeskAccess === false
             ? 'This mobile CRM is available only to agents enabled as salespeople.'
             : error ?? 'Confirm your connection and sign in again.'}
         </Text>

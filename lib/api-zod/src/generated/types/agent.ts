@@ -6,12 +6,14 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AgentRole } from './agentRole';
+import type { SupportDepartment } from './supportDepartment';
 
 export interface Agent {
   id: number;
   name: string;
   email: string;
   role: AgentRole;
+  department?: SupportDepartment | null;
   /** @nullable */
   avatarUrl?: string | null;
   isOnline?: boolean;

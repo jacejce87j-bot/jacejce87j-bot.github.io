@@ -70,6 +70,14 @@ const mergePickedDateTime = (currentValue: string, pickedValue: Date, mode: 'dat
 const PRIORITIES: TicketInput['priority'][] = ['low', 'normal', 'high', 'urgent'];
 const TYPES: TicketInput['type'][] = ['question', 'incident', 'problem', 'task'];
 const CHANNELS: TicketInput['channel'][] = ['web', 'email', 'chat', 'phone', 'api'];
+const DEPARTMENTS: { value: NonNullable<TicketInput['department']>; label: string }[] = [
+  { value: 'technical_support', label: 'Technical Support' },
+  { value: 'software_support', label: 'Software Support' },
+  { value: 'scheduling', label: 'Scheduling' },
+  { value: 'administrators', label: 'Administrators' },
+  { value: 'sales', label: 'Sales' },
+  { value: 'accounts', label: 'Accounts' },
+];
 
 const REQUIRED_TEMPLATE_FIELD_ALIASES = [
   ['reg', 'registration', 'regno', 'regnumber', 'registrationno', 'registrationnumber', 'vehicleregistration', 'numberplate'],
@@ -214,6 +222,7 @@ export default function NewTicketScreen() {
   const [organizationSearch, setOrganizationSearch] = useState('');
   const [isRequesterDropdownOpen, setIsRequesterDropdownOpen] = useState(false);
   const [isOrganizationDropdownOpen, setIsOrganizationDropdownOpen] = useState(false);
+  const [department, setDepartment] = useState<NonNullable<TicketInput['department']>>('technical_support');
   const [assigneeId, setAssigneeId] = useState<number | null>(null);
   const [attachments, setAttachments] = useState<TicketAttachment[]>([]);
   const [pendingUploads, setPendingUploads] = useState<PendingAttachmentUpload[]>([]);
@@ -397,6 +406,7 @@ export default function NewTicketScreen() {
 
   const activeTemplates = (templatesQuery.data ?? []).filter((template) => template.isActive);
   const agents = agentsQuery.data ?? [];
+  const departmentAgents = agents.filter((agent) => agent.department === department);
   const selectedSite = organizationSites.find((site) => site.id === selectedSiteId);
   const jobAddress = organizationSites.length ? selectedSite?.address : selectedOrganizationAddress;
   const selectTemplate = (template: any) => {
@@ -890,7 +900,7 @@ export default function NewTicketScreen() {
             <View style={{ flex: 1 }}>
               <Text style={[styles.sectionTitle, { color: colors.foreground, marginTop: 0 }]}>More options</Text>
               <Text style={[styles.helperText, { color: colors.mutedForeground }]}>
-                {priority} · {type} · {assigneeId === null ? 'Unassigned' : agents.find((agent) => agent.id === assigneeId)?.name ?? 'Assigned'}
+                {priority} · {type} · {DEPARTMENTS.find((item) => item.value === department)?.label} · {assigneeId === null ? 'Unassigned' : agents.find((agent) => agent.id === assigneeId)?.name ?? 'Assigned'}
               </Text>
             </View>
             <Feather name={moreOptionsExpanded ? 'chevron-up' : 'chevron-down'} size={20} color={colors.mutedForeground} />
@@ -901,34 +911,58 @@ export default function NewTicketScreen() {
               <ChoiceGroup label="Type" values={TYPES} value={type} onChange={setType} colors={colors} />
               <ChoiceGroup label="Ticket channel" values={CHANNELS} value={channel} onChange={setChannel} colors={colors} />
 
+              <Text style={[styles.label, { color: colors.foreground }]}>Department *</Text>
+              <View style={styles.choices}>
+                {DEPARTMENTS.map((item) => (
+                  <Pressable
+                    key={item.value}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: department === item.value }}
+                    onPress={() => {
+                      setDepartment(item.value);
+                      setAssigneeId(null);
+                    }}
+                    style={[
+                      styles.choice,
+                      { backgroundColor: colors.card, borderColor: colors.border },
+                      department === item.value && { backgroundColor: colors.accent, borderColor: colors.primary },
+                    ]}
+                  >
+                    <Text style={[styles.choiceText, { color: department === item.value ? colors.accentForeground : colors.mutedForeground }]}>
+                      {item.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              {department === 'technical_support' ? (
+                <Text style={[styles.helperText, { color: colors.mutedForeground }]}>
+                  Assigning to Technical Support routes the ticket to that team. Triage determines whether a Job Card is needed; a field visit is scheduled only after its details are ready.
+                </Text>
+              ) : null}
+
               <Text style={[styles.label, { color: colors.foreground }]}>Assign to agent *</Text>
               <View style={styles.choices}>
-          <Pressable
-            onPress={() => setAssigneeId(null)}
-            style={[
-              styles.choice,
-              { backgroundColor: colors.card, borderColor: colors.border },
-              assigneeId === null && { backgroundColor: colors.accent, borderColor: colors.primary },
-            ]}
-          >
-            <Text style={[styles.choiceText, { color: assigneeId === null ? colors.accentForeground : colors.mutedForeground }]}>Unassigned</Text>
-          </Pressable>
-          {agents.map((agent) => (
-            <Pressable
-              key={agent.id}
-              onPress={() => setAssigneeId(agent.id)}
-              style={[
-                styles.choice,
-                { backgroundColor: colors.card, borderColor: colors.border },
-                assigneeId === agent.id && { backgroundColor: colors.accent, borderColor: colors.primary },
-              ]}
-            >
-              <Text style={[styles.choiceText, { color: assigneeId === agent.id ? colors.accentForeground : colors.mutedForeground }]}>
-                {agent.name}
-              </Text>
-            </Pressable>
-          ))}
+                {departmentAgents.map((agent) => (
+                  <Pressable
+                    key={agent.id}
+                    onPress={() => setAssigneeId(agent.id)}
+                    style={[
+                      styles.choice,
+                      { backgroundColor: colors.card, borderColor: colors.border },
+                      assigneeId === agent.id && { backgroundColor: colors.accent, borderColor: colors.primary },
+                    ]}
+                  >
+                    <Text style={[styles.choiceText, { color: assigneeId === agent.id ? colors.accentForeground : colors.mutedForeground }]}>
+                      {agent.name}
+                    </Text>
+                  </Pressable>
+                ))}
               </View>
+              {!agentsQuery.isLoading && !agentsQuery.isError && departmentAgents.length === 0 ? (
+                <Text style={[styles.helperText, { color: colors.mutedForeground }]}>
+                  No agents are assigned to this department yet.
+                </Text>
+              ) : null}
               {agentsQuery.isLoading ? (
           <Text style={[styles.helperText, { color: colors.mutedForeground }]}>Loading agents…</Text>
         ) : agentsQuery.isError ? (
@@ -1070,12 +1104,14 @@ export default function NewTicketScreen() {
                 priority,
                 type,
                 channel,
+                department,
                 requesterId,
                 organizationId,
                 siteId: selectedSiteId,
                 assigneeId,
                 attachments,
                 scheduledAt: scheduledDate?.toISOString() ?? null,
+                ticketTemplateId: selectedTemplateId,
                 templateData: (templateFields ?? []).map((field) => ({
                   key: normalizeTemplateFieldKey(field.key || field.label),
                   label: String(field.label || field.name || field.key || 'Field'),

@@ -5,6 +5,7 @@
  * Ticket Management System API
  * OpenAPI spec version: 0.1.0
  */
+import type { SupportDepartment } from './supportDepartment';
 import type { TicketAttachment } from './ticketAttachment';
 import type { TicketTemplateValue } from './ticketTemplateValue';
 import type { TicketUpdateChannel } from './ticketUpdateChannel';
@@ -20,6 +21,7 @@ export interface TicketUpdate {
   priority?: TicketUpdatePriority;
   type?: TicketUpdateType;
   channel?: TicketUpdateChannel;
+  department?: SupportDepartment | null;
   /** @nullable */
   assigneeId?: number | null;
   /** @nullable */

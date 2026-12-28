@@ -43,6 +43,8 @@ const departmentOptions = [
   ["software_support", "Software Support"],
   ["scheduling", "Scheduling"],
   ["administrators", "Administrators"],
+  ["sales", "Sales"],
+  ["accounts", "Accounts"],
 ] as const;
 
 type StockItem = { id: number; name: string; sku: string | null; unit: string; quantityOnHand: number };
@@ -398,6 +400,19 @@ export default function TicketDetail() {
   const [commentAttachments, setCommentAttachments] = useState<TicketAttachment[]>([]);
   const [mergeDialogOpen, setMergeDialogOpen] = useState(false);
   const [kbaDialogOpen, setKbaDialogOpen] = useState(false);
+  const [fieldWorkDialogOpen, setFieldWorkDialogOpen] = useState(false);
+  const [fieldWorkSaving, setFieldWorkSaving] = useState(false);
+  const [fieldWorkForm, setFieldWorkForm] = useState({
+    workType: "field_visit" as "remote" | "software_only" | "field_visit",
+    serviceType: "repair",
+    workScope: "",
+    conversionReason: "",
+    siteName: "",
+    siteAddress: "",
+    reg: "",
+    fleetNum: "",
+    deviceId: "",
+  });
   const [kbaTitle, setKbaTitle] = useState("");
   const [kbaSummary, setKbaSummary] = useState("");
   const [kbaContent, setKbaContent] = useState("");
@@ -407,12 +422,15 @@ export default function TicketDetail() {
   const [stockItems, setStockItems] = useState<StockItem[]>([]);
   const [fieldAgents, setFieldAgents] = useState<FieldAgent[]>([]);
   const [stockUsage, setStockUsage] = useState<TicketStockUsage[]>([]);
-  const [stockUsesJobCards, setStockUsesJobCards] = useState(false);
+  const [stockUsesJobCards, setStockUsesJobCards] = useState<boolean | null>(null);
   const [selectedFieldAgentId, setSelectedFieldAgentId] = useState("");
   const [selectedStockId, setSelectedStockId] = useState("");
   const [stockQuantity, setStockQuantity] = useState("1");
   const [isSavingStockUsage, setIsSavingStockUsage] = useState(false);
   const mentionSuggestions = getMentionCandidates(newComment, contacts);
+  const canTriageService = user?.role === "admin"
+    || user?.role === "supervisor"
+    || user?.department === "scheduling";
 
   const { uploadFile, isUploading } = useUpload({
     onError: (error) => toast({ title: "Upload failed", description: error.message, variant: "destructive" }),
@@ -591,6 +609,66 @@ export default function TicketDetail() {
     setKbaDialogOpen(true);
   };
 
+  const openFieldWorkDialog = () => {
+    setFieldWorkForm({
+      workType: "field_visit",
+      serviceType: "repair",
+      workScope: ticket?.description ?? "",
+      conversionReason: "",
+      siteName: ticket?.siteName ?? "",
+      siteAddress: ticket?.siteAddress ?? "",
+      reg: ticket?.reg ?? "",
+      fleetNum: ticket?.fleetNum ?? "",
+      deviceId: ticket?.deviceId ?? "",
+    });
+    setFieldWorkDialogOpen(true);
+  };
+
+  const convertToFieldWork = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!ticket) return;
+    setFieldWorkSaving(true);
+    try {
+      const token = localStorage.getItem("userToken") || localStorage.getItem("auth_token") || localStorage.getItem("token");
+      const response = await fetch(getApiUrl(`/api/service-workflow/${ticket.id}/triage`), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          workType: fieldWorkForm.workType,
+          serviceType: fieldWorkForm.serviceType,
+          workScope: fieldWorkForm.workScope,
+          conversionReason: fieldWorkForm.conversionReason,
+          siteId: ticket.siteId ?? null,
+          siteName: fieldWorkForm.siteName,
+          siteAddress: fieldWorkForm.siteAddress,
+          reg: fieldWorkForm.reg,
+          fleetNum: fieldWorkForm.fleetNum,
+          deviceId: fieldWorkForm.deviceId,
+          vin: ticket.vin,
+          engine: ticket.engine,
+          odo: ticket.odo,
+        }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(payload?.error ?? `Unable to convert ticket (${response.status}).`);
+      setFieldWorkDialogOpen(false);
+      await queryClient.invalidateQueries({ queryKey: getGetTicketQueryKey(ticket.id) });
+      await queryClient.invalidateQueries({ queryKey: getListTicketsQueryKey() });
+      setLocation(`/service-tickets?ticketId=${ticket.id}`);
+    } catch (error) {
+      toast({
+        title: "Unable to convert ticket to field work",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setFieldWorkSaving(false);
+    }
+  };
+
   const createKbaFromTicket = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setIsCreatingKba(true);
@@ -729,9 +807,24 @@ export default function TicketDetail() {
                 >
                   <GitMerge className="mr-2 h-4 w-4" /> Merge
                 </Button>
-                <Button onClick={() => handleStatusChange('solved')} variant="outline" className="text-green-600 hover:text-green-700 hover:bg-green-50">
-                  <CheckCircle2 className="mr-2 h-4 w-4" /> Mark as Solved
-                </Button>
+                {stockUsesJobCards === true ? (
+                  <Link href={`/service-tickets?ticketId=${ticket.id}`}>
+                    <Button variant="outline">
+                      <ArrowRight className="mr-2 h-4 w-4" /> Complete Service Workflow
+                    </Button>
+                  </Link>
+                ) : stockUsesJobCards === false ? (
+                  <>
+                    {canTriageService && (
+                      <Button onClick={openFieldWorkDialog} variant="outline">
+                        <ArrowRight className="mr-2 h-4 w-4" /> Start Service Triage
+                      </Button>
+                    )}
+                    <Button onClick={() => handleStatusChange('solved')} variant="outline" className="text-green-600 hover:text-green-700 hover:bg-green-50">
+                      <CheckCircle2 className="mr-2 h-4 w-4" /> Mark as Solved
+                    </Button>
+                  </>
+                ) : null}
               </>
             )}
           </div>
@@ -761,6 +854,63 @@ export default function TicketDetail() {
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => setKbaDialogOpen(false)}>Cancel</Button>
                 <Button type="submit" disabled={isCreatingKba}>{isCreatingKba ? "Creating..." : "Save as draft"}</Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={fieldWorkDialogOpen} onOpenChange={setFieldWorkDialogOpen}>
+          <DialogContent className="max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>Start Service Triage</DialogTitle>
+              <DialogDescription>
+                This keeps the same Ticket and routes it by the work required. No Job Card is created until field work is prepared, assigned, and scheduled.
+              </DialogDescription>
+            </DialogHeader>
+            <form className="space-y-4" onSubmit={convertToFieldWork}>
+              <div className="space-y-2">
+                <Label>Work Required</Label>
+                <Select value={fieldWorkForm.workType} onValueChange={(workType: "remote" | "software_only" | "field_visit") => setFieldWorkForm((current) => ({ ...current, workType }))}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="remote">Remote Support</SelectItem>
+                    <SelectItem value="software_only">Software Work Only</SelectItem>
+                    <SelectItem value="field_visit">Field Visit</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>Service Type</Label>
+                <Select value={fieldWorkForm.serviceType} onValueChange={(serviceType) => setFieldWorkForm((current) => ({ ...current, serviceType }))}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {["repair", "new_install", "removal", "additional_unit", "maintenance", "other"].map((serviceType) => (
+                      <SelectItem key={serviceType} value={serviceType}>{serviceType.replaceAll("_", " ")}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>Work Required *</Label>
+                <Textarea required maxLength={20_000} value={fieldWorkForm.workScope} onChange={(event) => setFieldWorkForm((current) => ({ ...current, workScope: event.target.value }))} />
+              </div>
+              <div className="space-y-2">
+                <Label>Reason for Field Visit *</Label>
+                <Textarea required maxLength={2_000} value={fieldWorkForm.conversionReason} onChange={(event) => setFieldWorkForm((current) => ({ ...current, conversionReason: event.target.value }))} />
+              </div>
+              {fieldWorkForm.workType === "field_visit" && <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-2"><Label>Site Name *</Label><Input required value={fieldWorkForm.siteName} onChange={(event) => setFieldWorkForm((current) => ({ ...current, siteName: event.target.value }))} /></div>
+                <div className="space-y-2"><Label>Service Address *</Label><Input required value={fieldWorkForm.siteAddress} onChange={(event) => setFieldWorkForm((current) => ({ ...current, siteAddress: event.target.value }))} /></div>
+                <div className="space-y-2"><Label>Registration</Label><Input value={fieldWorkForm.reg} onChange={(event) => setFieldWorkForm((current) => ({ ...current, reg: event.target.value }))} /></div>
+                <div className="space-y-2"><Label>Fleet Number</Label><Input value={fieldWorkForm.fleetNum} onChange={(event) => setFieldWorkForm((current) => ({ ...current, fleetNum: event.target.value }))} /></div>
+                <div className="space-y-2"><Label>Device / Asset ID</Label><Input value={fieldWorkForm.deviceId} onChange={(event) => setFieldWorkForm((current) => ({ ...current, deviceId: event.target.value }))} /></div>
+              </div>}
+              <p className="text-xs text-muted-foreground">Field work requires an Organisation, Contact, confirmed site, and asset identifier for work types that need one.</p>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setFieldWorkDialogOpen(false)}>Cancel</Button>
+                <Button type="submit" disabled={fieldWorkSaving || !fieldWorkForm.workScope.trim() || !fieldWorkForm.conversionReason.trim() || (fieldWorkForm.workType === "field_visit" && (!fieldWorkForm.siteName.trim() || !fieldWorkForm.siteAddress.trim() || (!["removal", "other"].includes(fieldWorkForm.serviceType) && !fieldWorkForm.reg.trim() && !fieldWorkForm.fleetNum.trim() && !fieldWorkForm.deviceId.trim())))}>
+                  {fieldWorkSaving ? "Saving…" : "Record Triage"}
+                </Button>
               </DialogFooter>
             </form>
           </DialogContent>
@@ -1081,18 +1231,22 @@ export default function TicketDetail() {
               <div className="space-y-3">
                 <div className="grid grid-cols-3 items-center gap-2">
                   <span className="text-sm text-muted-foreground">Status</span>
-                  <Select value={ticket.status} onValueChange={(v) => handleStatusChange(v as TicketStatus)}>
-                    <SelectTrigger className="col-span-2 h-8 text-sm">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="open">Open</SelectItem>
-                      <SelectItem value="pending">Pending</SelectItem>
-                      <SelectItem value="on_hold">On Hold</SelectItem>
-                      <SelectItem value="solved">Solved</SelectItem>
-                      <SelectItem value="closed">Closed</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  {stockUsesJobCards === false ? (
+                    <Select value={ticket.status} onValueChange={(v) => handleStatusChange(v as TicketStatus)}>
+                      <SelectTrigger className="col-span-2 h-8 text-sm"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="open">Open</SelectItem>
+                        <SelectItem value="pending">Pending</SelectItem>
+                        <SelectItem value="on_hold">On Hold</SelectItem>
+                        <SelectItem value="solved">Solved</SelectItem>
+                        <SelectItem value="closed">Closed</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <span className="col-span-2 rounded-md border px-2 py-1 text-xs text-muted-foreground">
+                      {stockUsesJobCards === true ? "Managed by Service Workflow" : "Checking workflow…"}
+                    </span>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-3 items-center gap-2">
@@ -1127,7 +1281,7 @@ export default function TicketDetail() {
                 <h3 className="font-semibold text-sm uppercase tracking-wider text-muted-foreground">Stock used</h3>
                 <p className="mt-1 text-xs text-muted-foreground">
                   {stockUsesJobCards
-                    ? "Stock use for this ticket is recorded against its linked Job Card."
+                    ? "Stock for managed service work must be recorded against a Job Card, where applicable."
                     : "The selected Field Agent’s balance is deducted when stock is added."}
                 </p>
               </div>

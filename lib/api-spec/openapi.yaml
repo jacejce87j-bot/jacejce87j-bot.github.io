@@ -994,6 +994,10 @@ components:
           type: string
       required: [status]
 
+    SupportDepartment:
+      type: string
+      enum: [technical_support, software_support, scheduling, administrators, sales, accounts]
+
     # ─── TICKET ───────────────────────────────────────────────
     Ticket:
       type: object
@@ -1017,6 +1021,10 @@ components:
         channel:
           type: string
           enum: [email, chat, phone, web, api]
+        department:
+          anyOf:
+            - $ref: "#/components/schemas/SupportDepartment"
+            - type: "null"
         assigneeId:
           type: ["integer", "null"]
         assignee:
@@ -1056,6 +1064,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/TicketAttachment"
+        ticketTemplateId:
+          type: ["integer", "null"]
         templateData:
           type: array
           items:
@@ -1130,6 +1140,10 @@ components:
         channel:
           type: string
           enum: [email, chat, phone, web, api]
+        department:
+          anyOf:
+            - $ref: "#/components/schemas/SupportDepartment"
+            - type: "null"
         assigneeId:
           type: ["integer", "null"]
         requesterId:
@@ -1150,6 +1164,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/TicketAttachment"
+        ticketTemplateId:
+          type: ["integer", "null"]
         templateData:
           type: array
           items:
@@ -1209,6 +1225,10 @@ components:
         channel:
           type: string
           enum: [email, chat, phone, web, api]
+        department:
+          anyOf:
+            - $ref: "#/components/schemas/SupportDepartment"
+            - type: "null"
         assigneeId:
           type: ["integer", "null"]
         requesterId:
@@ -1225,6 +1245,8 @@ components:
           type: ["string", "null"]
         scheduledAt:
           type: ["string", "null"]
+        ticketTemplateId:
+          type: ["integer", "null"]
         templateData:
           type: array
           items:
@@ -1570,6 +1592,10 @@ components:
         role:
           type: string
           enum: [agent, admin, supervisor]
+        department:
+          anyOf:
+            - $ref: "#/components/schemas/SupportDepartment"
+            - type: "null"
 
     AuthUserEnvelope:
       type: object
@@ -1707,6 +1733,10 @@ components:
         role:
           type: string
           enum: [agent, admin, supervisor]
+        department:
+          anyOf:
+            - $ref: "#/components/schemas/SupportDepartment"
+            - type: "null"
         avatarUrl:
           type: ["string", "null"]
         isOnline:
@@ -1727,6 +1757,8 @@ components:
         role:
           type: string
           enum: [agent, admin, supervisor]
+        department:
+          $ref: "#/components/schemas/SupportDepartment"
 
     AgentUpdate:
       type: object

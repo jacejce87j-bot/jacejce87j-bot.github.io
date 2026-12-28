@@ -31,6 +31,7 @@ import {
   gte,
   lte,
   notExists,
+  isNotNull,
 } from "drizzle-orm";
 import {
   CreateTicketBody,
@@ -49,7 +50,7 @@ import { notifyTicketAssigneePush } from "../lib/ticket-assignment-push";
 import { addBusinessMinutes, getDefaultBusinessHoursSchedule } from "../lib/business-hours";
 import { evaluateTicketSla } from "../lib/ticket-sla";
 import { evaluateTicketRules } from "../lib/ticket-rules";
-import { departmentValues, syncTicketJobCardAssignment, type Department } from "../lib/ticket-job-cards";
+import { departmentValues, type Department } from "../lib/ticket-job-cards";
 import { z } from "zod";
 
 const router = Router();
@@ -70,14 +71,18 @@ async function hasJobCardWorkflow(ticketId: number) {
     .limit(1);
   return Boolean(workflow);
 }
-
-class TicketJobCardAssignmentError extends Error {
-  constructor(
-    readonly code: "assignee_not_found" | "assignee_department_mismatch" | "technician_not_linked" | "workflow_conflict",
-    message: string,
-  ) {
-    super(message);
-  }
+async function hasActiveServiceWork(ticketId: number) {
+  const [workflow] = await db.select({ ticketId: serviceTicketWorkflowsTable.ticketId })
+    .from(serviceTicketWorkflowsTable)
+    .where(and(
+      eq(serviceTicketWorkflowsTable.ticketId, ticketId),
+      or(
+        isNotNull(serviceTicketWorkflowsTable.workType),
+        eq(serviceTicketWorkflowsTable.source, "service"),
+      ),
+    ))
+    .limit(1);
+  return Boolean(workflow);
 }
 
 const bulkAssignmentSchema = z.object({
@@ -708,13 +713,6 @@ router.post("/", async (req, res) => {
     } as any;
     const ticket = await db.transaction(async (tx) => {
       const [createdTicket] = await tx.insert(ticketsTable).values(insertPayload).returning();
-      const syncResult = await syncTicketJobCardAssignment(tx, {
-        ticket: createdTicket,
-        department,
-        assigneeId: createdTicket.assigneeId,
-        actorUserId: req.user?.id ?? null,
-      });
-      if (syncResult.error) throw new TicketJobCardAssignmentError(syncResult.error, syncResult.message);
       return createdTicket;
     });
 
@@ -794,9 +792,6 @@ router.post("/", async (req, res) => {
 
     res.status(201).json(serializeTicket(ticket, null, contactRow, null, 0));
   } catch (err: any) {
-    if (err instanceof TicketJobCardAssignmentError) {
-      return res.status(409).json({ error: err.message, code: err.code });
-    }
     console.error('Create ticket failed:', err);
     res.status(500).json({ error: 'Failed to create ticket', message: err?.message, stack: err?.stack });
   }
@@ -845,10 +840,7 @@ router.patch("/bulk-assignment", async (req, res) => {
           notExists(
             tx.select({ ticketId: serviceTicketWorkflowsTable.ticketId })
               .from(serviceTicketWorkflowsTable)
-              .where(and(
-                eq(serviceTicketWorkflowsTable.ticketId, ticketsTable.id),
-                eq(serviceTicketWorkflowsTable.source, "service"),
-              )),
+              .where(eq(serviceTicketWorkflowsTable.ticketId, ticketsTable.id)),
           ),
         ))
         .for("update");
@@ -864,16 +856,6 @@ router.patch("/bulk-assignment", async (req, res) => {
       await tx.update(ticketsTable)
         .set({ assigneeId: assignee.id, department: assignee.department, updatedAt: new Date() })
         .where(inArray(ticketsTable.id, changedIds));
-
-      for (const ticket of changedTickets) {
-        const syncResult = await syncTicketJobCardAssignment(tx, {
-          ticket: { ...ticket, assigneeId: assignee.id, department: assignee.department },
-          department: assignee.department as Department,
-          assigneeId: assignee.id,
-          actorUserId: req.user?.id ?? null,
-        });
-        if (syncResult.error) throw new TicketJobCardAssignmentError(syncResult.error, syncResult.message);
-      }
 
       await tx.insert(activityEventsTable).values(changedTickets.map((ticket) => ({
         type: "assignment_changed",
@@ -917,9 +899,6 @@ router.patch("/bulk-assignment", async (req, res) => {
       ticketIds: updatedTickets.map((ticket) => ticket.id),
     });
   } catch (error) {
-    if (error instanceof TicketJobCardAssignmentError) {
-      return res.status(409).json({ error: error.message, code: error.code });
-    }
     console.error("Bulk ticket assignment failed:", error);
     return res.status(500).json({ error: "Unable to assign the selected tickets." });
   }
@@ -942,22 +921,22 @@ router.patch("/:id", async (req, res) => {
       .where(eq(ticketTemplatesTable.id, body.ticketTemplateId)).limit(1);
     if (!template) return res.status(400).json({ error: "The selected ticket template no longer exists." });
   }
-  const isServiceTicket = await isServiceWorkflowTicket(id);
+  const [existingWorkflow] = await db.select({
+    ticketId: serviceTicketWorkflowsTable.ticketId,
+    stage: serviceTicketWorkflowsTable.stage,
+    workType: serviceTicketWorkflowsTable.workType,
+  })
+    .from(serviceTicketWorkflowsTable)
+    .where(eq(serviceTicketWorkflowsTable.ticketId, id))
+    .limit(1);
   const templateOnlyUpdate = (
     body.ticketTemplateId !== undefined || body.templateData !== undefined
   ) && Object.keys(body).every((key) =>
     ["ticketTemplateId", "templateData", "description"].includes(key)
   );
-  if (isServiceTicket && !templateOnlyUpdate) {
-    return res.status(409).json({ error: "Use the Service Tickets workflow to update this ticket." });
-  }
-  const [existingWorkflow] = await db.select({ source: serviceTicketWorkflowsTable.source })
-    .from(serviceTicketWorkflowsTable)
-    .where(eq(serviceTicketWorkflowsTable.ticketId, id))
-    .limit(1);
-  if (existingWorkflow?.source === "ticket_assignment"
-    && (body.status === "solved" || body.status === "closed")) {
-    return res.status(409).json({ error: "Complete the linked Job Card and Software stage before closing this ticket." });
+  const returnedToStandardQueue = existingWorkflow?.stage === "triage" && existingWorkflow.workType === null;
+  if (existingWorkflow && !templateOnlyUpdate && !returnedToStandardQueue) {
+    return res.status(409).json({ error: "Use the ticket workflow to update this ticket." });
   }
 
   const targetAssigneeId = body.assigneeId === undefined ? existing.assigneeId : body.assigneeId;
@@ -1075,19 +1054,6 @@ router.patch("/:id", async (req, res) => {
           }
         }
       }
-      if (existingWorkflow?.source === "ticket_assignment"
-        || department === "technical_support"
-        || assigneeChanged
-        || body.department !== undefined
-        || body.scheduledAt !== undefined) {
-        const syncResult = await syncTicketJobCardAssignment(tx, {
-          ticket: updatedTicket,
-          department: department as Department | null,
-          assigneeId: updatedTicket.assigneeId,
-          actorUserId: req.user?.id ?? null,
-        });
-        if (syncResult.error) throw new TicketJobCardAssignmentError(syncResult.error, syncResult.message);
-      }
       if (statusChanged) {
         await tx.insert(activityEventsTable).values({
           type: "status_changed",
@@ -1106,9 +1072,6 @@ router.patch("/:id", async (req, res) => {
       return updatedTicket;
     });
   } catch (error) {
-    if (error instanceof TicketJobCardAssignmentError) {
-      return res.status(409).json({ error: error.message, code: error.code });
-    }
     throw error;
   }
   if (!ticket) return res.status(404).json({ error: "Ticket not found" });
@@ -1169,7 +1132,7 @@ router.get("/:id/stock-usage", async (req, res) => {
   }
   const [ticket] = await db.select({ id: ticketsTable.id }).from(ticketsTable).where(eq(ticketsTable.id, ticketId));
   if (!ticket) return res.status(404).json({ error: "Ticket not found." });
-  if (await hasJobCardWorkflow(ticketId)) {
+  if (await hasActiveServiceWork(ticketId)) {
     return res.json({ data: [], jobCardWorkflow: true });
   }
 
@@ -1201,7 +1164,7 @@ router.post("/:id/stock-usage", async (req, res) => {
   if (!Number.isSafeInteger(ticketId) || ticketId < 1 || !parsed.success) {
     return res.status(400).json({ error: "Select a Field Agent and one or more stock items with positive quantities." });
   }
-  if (await hasJobCardWorkflow(ticketId)) {
+  if (await hasActiveServiceWork(ticketId)) {
     return res.status(409).json({ error: "Record stock against the specific Job Card." });
   }
 
@@ -1303,7 +1266,7 @@ router.delete("/:id/stock-usage/:usageId", async (req, res) => {
   if (!Number.isSafeInteger(ticketId) || ticketId < 1 || !Number.isSafeInteger(usageId) || usageId < 1) {
     return res.status(400).json({ error: "Invalid ticket or stock usage ID." });
   }
-  if (await hasJobCardWorkflow(ticketId)) {
+  if (await hasActiveServiceWork(ticketId)) {
     return res.status(409).json({ error: "Job Card stock records cannot be removed through parent ticket stock usage." });
   }
 

@@ -81,6 +81,8 @@ const departmentOptions = [
   ["software_support", "Software Support"],
   ["scheduling", "Scheduling"],
   ["administrators", "Administrators"],
+  ["sales", "Sales"],
+  ["accounts", "Accounts"],
 ] as const;
 
 const isRequiredTemplateField = (field: { key?: string; label?: string; name?: string }) => {

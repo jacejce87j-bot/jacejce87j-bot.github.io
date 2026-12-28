@@ -34,6 +34,8 @@ const departmentOptions = [
   ["software_support", "Software Support"],
   ["scheduling", "Scheduling"],
   ["administrators", "Administrators"],
+  ["sales", "Sales"],
+  ["accounts", "Accounts"],
 ] as const;
 
 export default function AgentList() {
@@ -276,7 +278,7 @@ export default function AgentList() {
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
             <Button
               disabled={createAgent.isPending || !form.name.trim() || !form.email.trim() || !form.department}
-              onClick={() => createAgent.mutate({ data: { name: form.name.trim(), email: form.email.trim(), role: form.role as "agent" | "admin" | "supervisor", department: form.department as "technical_support" | "software_support" | "scheduling" | "administrators" } })}
+              onClick={() => createAgent.mutate({ data: { name: form.name.trim(), email: form.email.trim(), role: form.role as "agent" | "admin" | "supervisor", department: form.department as "technical_support" | "software_support" | "scheduling" | "administrators" | "sales" | "accounts" } })}
             >
               {createAgent.isPending ? "Adding..." : "Add agent"}
             </Button>

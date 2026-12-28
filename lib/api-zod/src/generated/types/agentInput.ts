@@ -6,9 +6,11 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AgentInputRole } from './agentInputRole';
+import type { SupportDepartment } from './supportDepartment';
 
 export interface AgentInput {
   name: string;
   email: string;
   role?: AgentInputRole;
+  department?: SupportDepartment;
 }

@@ -9,6 +9,18 @@ export interface HealthStatus {
   status: string;
 }
 
+export type SupportDepartment = typeof SupportDepartment[keyof typeof SupportDepartment];
+
+
+export const SupportDepartment = {
+  technical_support: 'technical_support',
+  software_support: 'software_support',
+  scheduling: 'scheduling',
+  administrators: 'administrators',
+  sales: 'sales',
+  accounts: 'accounts',
+} as const;
+
 export type TicketStatus = typeof TicketStatus[keyof typeof TicketStatus];
 
 
@@ -71,21 +83,11 @@ export const AgentRole = {
   supervisor: 'supervisor',
 } as const;
 
-export type SupportDepartment = typeof SupportDepartment[keyof typeof SupportDepartment];
-
-export const SupportDepartment = {
-  technical_support: 'technical_support',
-  software_support: 'software_support',
-  scheduling: 'scheduling',
-  administrators: 'administrators',
-} as const;
-
 export interface Agent {
   id: number;
   name: string;
   email: string;
   role: AgentRole;
-  /** @nullable */
   department?: SupportDepartment | null;
   /** @nullable */
   avatarUrl?: string | null;
@@ -164,7 +166,6 @@ export interface Ticket {
   priority: TicketPriority;
   type: TicketType;
   channel: TicketChannel;
-  /** @nullable */
   department?: SupportDepartment | null;
   /** @nullable */
   assigneeId?: number | null;
@@ -195,6 +196,7 @@ export interface Ticket {
   /** @nullable */
   mergedIntoId?: number | null;
   attachments?: TicketAttachment[];
+  /** @nullable */
   ticketTemplateId?: number | null;
   templateData?: TicketTemplateValue[];
   /** @nullable */
@@ -291,7 +293,6 @@ export interface TicketInput {
   priority: TicketInputPriority;
   type: TicketInputType;
   channel: TicketInputChannel;
-  /** @nullable */
   department?: SupportDepartment | null;
   /** @nullable */
   assigneeId?: number | null;
@@ -307,6 +308,7 @@ export interface TicketInput {
   /** @nullable */
   scheduledAt?: string | null;
   attachments?: TicketAttachment[];
+  /** @nullable */
   ticketTemplateId?: number | null;
   templateData?: TicketTemplateValue[];
   /** @nullable */
@@ -395,7 +397,6 @@ export interface TicketUpdate {
   priority?: TicketUpdatePriority;
   type?: TicketUpdateType;
   channel?: TicketUpdateChannel;
-  /** @nullable */
   department?: SupportDepartment | null;
   /** @nullable */
   assigneeId?: number | null;
@@ -410,6 +411,7 @@ export interface TicketUpdate {
   dueAt?: string | null;
   /** @nullable */
   scheduledAt?: string | null;
+  /** @nullable */
   ticketTemplateId?: number | null;
   templateData?: TicketTemplateValue[];
   /** @nullable */
@@ -638,6 +640,7 @@ export interface AuthUser {
   /** @nullable */
   profileImageUrl: string | null;
   role: AuthUserRole;
+  department?: SupportDepartment | null;
 }
 
 export interface AuthUserEnvelope {

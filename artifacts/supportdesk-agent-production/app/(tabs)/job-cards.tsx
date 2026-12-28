@@ -7,6 +7,7 @@ import {
   Modal,
   PanResponder,
   Pressable,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -14,6 +15,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import DateTimePicker, { DateTimePickerAndroid, type DateTimePickerEvent } from "@react-native-community/datetimepicker";
 import Svg, { Path } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { TicketAttachment } from "@workspace/api-client-react";
@@ -31,6 +33,7 @@ type JobCard = {
   id: number;
   ticketId: number;
   cardNumber: number;
+  fieldAgentId: number | null;
   status: string;
   scheduledAt: string | null;
   fleetNum: string | null;
@@ -57,7 +60,10 @@ type JobCard = {
     contactPhone?: string | null;
     siteName: string | null;
     siteAddress: string | null;
+    ticketTemplateId?: number | null;
+    templateData?: Array<{ key: string; label: string; value: string }> | null;
   } | null;
+  workflow?: { stage: string } | null;
 };
 
 type ManagerWorkflow = {
@@ -87,9 +93,43 @@ type StockItem = {
 };
 type FieldAgent = {
   id: number;
+  name: string;
+  userId: string | null;
   inventory: { stockItemId: number; quantityOnHand: number }[];
 };
+type Technician = { id: number; name: string; userId: string };
+type TicketTemplate = {
+  id: number;
+  name: string;
+  description: string;
+  isActive: boolean;
+  fields?: Array<{ key?: string; label?: string; name?: string; required?: boolean; type?: string }>;
+};
+type TemplateField = { key: string; label: string; required?: boolean; type?: string };
 type UploadedPhoto = TicketAttachment;
+
+function normalizeTemplateKey(value: string) {
+  return value.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function getTemplateFields(template: TicketTemplate): TemplateField[] {
+  if (template.fields?.length) {
+    return template.fields.map((field) => ({
+      key: field.key || normalizeTemplateKey(field.label || field.name || ""),
+      label: field.label || field.name || field.key || "Field",
+      required: field.required,
+      type: field.type,
+    }));
+  }
+  const seen = new Set<string>();
+  return template.description.split(/\r?\n/).flatMap((line) => {
+    const label = line.split(":", 1)[0].trim();
+    const key = normalizeTemplateKey(label);
+    if (!key || seen.has(key)) return [];
+    seen.add(key);
+    return [{ key, label, required: false }];
+  });
+}
 
 async function apiRequest<T>(
   path: string,
@@ -144,6 +184,16 @@ export default function JobCardsScreen() {
   const [managerMode, setManagerMode] = useState(false);
   const [selectedCard, setSelectedCard] = useState<JobCard | null>(null);
   const [technicianId, setTechnicianId] = useState<number | null>(null);
+  const [technicians, setTechnicians] = useState<Technician[]>([]);
+  const [ticketTemplates, setTicketTemplates] = useState<TicketTemplate[]>([]);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editFieldAgentId, setEditFieldAgentId] = useState<number | null>(null);
+  const [editScheduledAt, setEditScheduledAt] = useState<Date | null>(null);
+  const [editDatePickerMode, setEditDatePickerMode] = useState<"date" | "time" | null>(null);
+  const [editDatePickerDraft, setEditDatePickerDraft] = useState(new Date());
+  const [editTemplateId, setEditTemplateId] = useState<number | null>(null);
+  const [editTemplateFields, setEditTemplateFields] = useState<TemplateField[]>([]);
+  const [editTemplateValues, setEditTemplateValues] = useState<Record<string, string>>({});
   const [stockItems, setStockItems] = useState<StockItem[]>([]);
   const [fieldAgents, setFieldAgents] = useState<FieldAgent[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -181,14 +231,16 @@ export default function JobCardsScreen() {
       setManagerMode(isManager);
 
       if (isManager) {
-        const payload = await apiRequest<{
-          mode: string;
-          data: ManagerWorkflow[];
-        }>("/api/service-workflow");
-        if (payload.mode !== "manager" || !Array.isArray(payload.data)) {
+        const [payload, technicianPayload] = await Promise.all([
+          apiRequest<{ mode: string; data: ManagerWorkflow[] }>("/api/service-workflow"),
+          apiRequest<{ technicians: Technician[] }>("/api/service-workflow/technicians"),
+        ]);
+        if (payload.mode !== "manager" || !Array.isArray(payload.data)
+          || !Array.isArray(technicianPayload.technicians)) {
           throw new Error("The server returned an unexpected Service Workflow overview.");
         }
         setManagerWorkflows(payload.data);
+        setTechnicians(technicianPayload.technicians);
         setCards([]);
         setTechnicianId(null);
         return;
@@ -209,6 +261,7 @@ export default function JobCardsScreen() {
       }
       setCards(payload.data);
       setManagerWorkflows([]);
+      setTechnicians([]);
       setTechnicianId(payload.technician?.id ?? null);
     } catch (loadError) {
       setError(
@@ -256,6 +309,9 @@ export default function JobCardsScreen() {
   );
 
   const technician = fieldAgents.find((agent) => agent.id === technicianId);
+  const canEditAssignment = Boolean(
+    selectedCard && ["awaiting_scheduling", "scheduled"].includes(selectedCard.status),
+  );
   const availableStock = useMemo(
     () =>
       stockItems.flatMap((item) => {
@@ -292,6 +348,129 @@ export default function JobCardsScreen() {
     );
     setSelectedCard(payload.jobCard);
     await loadQueue(true);
+  };
+
+  const openManagerEditor = async () => {
+    if (!selectedCard || !managerMode) return;
+    setActionError("");
+    try {
+      const templates = await apiRequest<TicketTemplate[]>("/api/settings/ticket-templates");
+      if (!Array.isArray(templates)) throw new Error("The server returned an unexpected template list.");
+      setTicketTemplates(templates);
+      setEditFieldAgentId(selectedCard.fieldAgentId);
+      setEditScheduledAt(selectedCard.scheduledAt ? new Date(selectedCard.scheduledAt) : null);
+      setEditDatePickerMode(null);
+      const templateId = selectedCard.ticket?.ticketTemplateId ?? null;
+      setEditTemplateId(templateId);
+      const currentTemplate = templates.find((template) => template.id === templateId);
+      const fields = currentTemplate ? getTemplateFields(currentTemplate) : [];
+      const existingValues = new Map<string, string>();
+      for (const field of selectedCard.ticket?.templateData ?? []) {
+        existingValues.set(normalizeTemplateKey(field.key), field.value ?? "");
+        existingValues.set(normalizeTemplateKey(field.label), field.value ?? "");
+      }
+      setEditTemplateFields(fields);
+      setEditTemplateValues(Object.fromEntries(fields.map((field) => [
+        field.key,
+        existingValues.get(normalizeTemplateKey(field.key))
+          ?? existingValues.get(normalizeTemplateKey(field.label))
+          ?? "",
+      ])));
+      setEditOpen(true);
+    } catch (editorError) {
+      setActionError(editorError instanceof Error ? editorError.message : "Unable to load Job Card edit options.");
+    }
+  };
+
+  const chooseEditTemplate = (templateId: number | null) => {
+    setEditTemplateId(templateId);
+    const template = ticketTemplates.find((item) => item.id === templateId);
+    if (!template) {
+      setEditTemplateFields([]);
+      setEditTemplateValues({});
+      return;
+    }
+    const fields = getTemplateFields(template);
+    setEditTemplateFields(fields);
+    setEditTemplateValues(Object.fromEntries(fields.map((field) => [field.key, ""])));
+  };
+
+  const openEditSchedulePicker = (mode: "date" | "time") => {
+    const value = editScheduledAt ?? new Date();
+    if (Platform.OS === "android") {
+      DateTimePickerAndroid.open({
+        value,
+        mode,
+        is24Hour: true,
+        onChange: (event: DateTimePickerEvent, selectedDate?: Date) => {
+          if (event.type !== "set" || !selectedDate) return;
+          const next = new Date(editScheduledAt ?? new Date());
+          if (mode === "date") {
+            next.setFullYear(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate());
+          } else {
+            next.setHours(selectedDate.getHours(), selectedDate.getMinutes(), 0, 0);
+          }
+          setEditScheduledAt(next);
+        },
+      });
+      return;
+    }
+    setEditDatePickerDraft(value);
+    setEditDatePickerMode(mode);
+  };
+
+  const saveManagerEdit = async () => {
+    if (!selectedCard) return;
+    if (editTemplateFields.some((field) => field.required && !editTemplateValues[field.key]?.trim())) {
+      setActionError("Complete all required fields in the selected template.");
+      return;
+    }
+    if (canEditAssignment && (!editFieldAgentId || !editScheduledAt)) {
+      setActionError("A scheduled Job Card needs a Technician and a scheduled visit.");
+      return;
+    }
+    setIsSaving(true);
+    setActionError("");
+    try {
+      const payload = await apiRequest<{ jobCard: JobCard }>(
+        `/api/service-workflow/job-cards/${selectedCard.id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            ...(canEditAssignment ? {
+              fieldAgentId: editFieldAgentId,
+              scheduledAt: editScheduledAt?.toISOString() ?? null,
+            } : {}),
+            ticketTemplateId: editTemplateId,
+            templateData: editTemplateFields.map((field) => ({
+              key: field.key,
+              label: field.label,
+              value: editTemplateValues[field.key] ?? "",
+            })),
+          }),
+        },
+      );
+      setSelectedCard(payload.jobCard);
+      setEditOpen(false);
+      await loadQueue(true);
+    } catch (saveError) {
+      setActionError(saveError instanceof Error ? saveError.message : "Unable to save Job Card changes.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const confirmEditDatePicker = () => {
+    if (editDatePickerMode) {
+      const next = new Date(editScheduledAt ?? new Date());
+      if (editDatePickerMode === "date") {
+        next.setFullYear(editDatePickerDraft.getFullYear(), editDatePickerDraft.getMonth(), editDatePickerDraft.getDate());
+      } else {
+        next.setHours(editDatePickerDraft.getHours(), editDatePickerDraft.getMinutes(), 0, 0);
+      }
+      setEditScheduledAt(next);
+    }
+    setEditDatePickerMode(null);
   };
 
   const runStart = async () => {
@@ -650,7 +829,7 @@ export default function JobCardsScreen() {
       >
         {managerMode ? (
           <Text style={[styles.helper, labelColor]}>
-            Manager overview: all Service Tickets and their latest Job Card assignments. This view is read-only.
+            Manage Job Card status, templates, Technician assignment and schedule. Visit completion still follows the Technician sign-off workflow.
           </Text>
         ) : null}
         {isLoading ? (
@@ -689,9 +868,14 @@ export default function JobCardsScreen() {
                 </Text>
                 <Text style={[styles.helper, labelColor]}>
                   {jobCard
-                    ? `JC ${jobCard.cardNumber} · ${jobCard.status.replace(/_/g, " ")} · ${jobCard.fieldAgentName ?? "Unassigned"} · ${formatDate(jobCard.scheduledAt)}`
+                    ? `JC ${jobCard.cardNumber} · Visit ${jobCard.status.replace(/_/g, " ")} · ${jobCard.fieldAgentName ?? "Unassigned"} · ${formatDate(jobCard.scheduledAt)}`
                     : "No Job Card has been scheduled"}
                 </Text>
+                {managerMode && jobCard ? (
+                  <Text style={[styles.helper, { color: colors.primary, fontFamily: "Inter_600SemiBold" }]}>
+                    Tap to edit Job Card
+                  </Text>
+                ) : null}
               </>
             );
 
@@ -913,7 +1097,7 @@ export default function JobCardsScreen() {
                 <Text
                   style={[styles.sectionTitle, { color: colors.foreground }]}
                 >
-                  Visit status
+                  Visit Progress
                 </Text>
                 <Text
                   style={[
@@ -933,7 +1117,21 @@ export default function JobCardsScreen() {
                     Visit issue: {selectedCard.failureReason}
                   </Text>
                 ) : null}
-                {!managerMode && selectedCard.status === "assigned" ? (
+                <Text style={[styles.label, { color: colors.foreground }]}>Visit Status</Text>
+                <Text style={[styles.cardText, { color: colors.primary, textTransform: "capitalize" }]}>
+                  {selectedCard.status.replace(/_/g, " ")}
+                </Text>
+                {managerMode ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={isSaving}
+                    onPress={() => void openManagerEditor()}
+                    style={[styles.primaryButton, actionStyle]}
+                  >
+                    <Text style={styles.primaryButtonText}>Edit Job Card</Text>
+                  </Pressable>
+                ) : null}
+                {!managerMode && selectedCard.status === "scheduled" ? (
                   <Pressable
                     disabled={isSaving}
                     onPress={() => void runStart()}
@@ -948,7 +1146,7 @@ export default function JobCardsScreen() {
                     )}
                   </Pressable>
                 ) : null}
-                {!managerMode && selectedCard.status === "in_progress" ? (
+                {!managerMode && selectedCard.status === "in_hardware" ? (
                   <View style={styles.buttonRow}>
                     <Pressable
                       disabled={isSaving}
@@ -984,7 +1182,7 @@ export default function JobCardsScreen() {
                     </Pressable>
                   </View>
                 ) : null}
-                {!managerMode && selectedCard.status === "completed" ? (
+                {!managerMode && selectedCard.status === "hardware_complete" ? (
                   <Pressable
                     disabled={isSaving}
                     onPress={() => {
@@ -999,7 +1197,7 @@ export default function JobCardsScreen() {
                     </Text>
                   </Pressable>
                 ) : null}
-                {!managerMode && selectedCard.status === "solved" ? (
+                {!managerMode && selectedCard.status === "client_signed_off" ? (
                   <Text style={[styles.helper, { color: colors.primary }]}>
                     Client sign-off recorded. This Job Card is locked.
                   </Text>
@@ -1007,6 +1205,200 @@ export default function JobCardsScreen() {
               </View>
             </ScrollView>
           ) : null}
+        </View>
+      </Modal>
+
+      <Modal
+        visible={editOpen && managerMode}
+        animationType="slide"
+        onRequestClose={() => {
+          setEditDatePickerMode(null);
+          setEditOpen(false);
+        }}
+      >
+        <View
+          style={[
+            styles.modalScreen,
+            {
+              backgroundColor: colors.background,
+              paddingTop: Math.max(insets.top, 16),
+            },
+          ]}
+        >
+          <View style={styles.modalHeader}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setEditOpen(false)}
+              style={styles.backButton}
+            >
+              <Feather name="arrow-left" size={22} color={colors.primary} />
+            </Pressable>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.eyebrow, { color: colors.primary }]}>JOB CARD {selectedCard?.cardNumber}</Text>
+              <Text style={[styles.title, { color: colors.foreground }]} numberOfLines={1}>Edit Job Card</Text>
+            </View>
+          </View>
+          <ScrollView
+            contentContainerStyle={[styles.detailContent, { paddingBottom: insets.bottom + 28 }]}
+            keyboardShouldPersistTaps="handled"
+          >
+            {actionError ? <Text style={[styles.errorText, { color: colors.destructive }]}>{actionError}</Text> : null}
+            <View style={[styles.infoCard, cardStyle]}>
+              <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Technician Assignment</Text>
+              <View style={styles.statusOptions}>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={!canEditAssignment}
+                  accessibilityState={{ selected: editFieldAgentId === null }}
+                  onPress={() => setEditFieldAgentId(null)}
+                  style={[styles.statusOption, { borderColor: colors.border, backgroundColor: editFieldAgentId === null ? colors.primary : colors.card }, !canEditAssignment && { opacity: 0.45 }]}
+                >
+                  <Text style={{ color: editFieldAgentId === null ? colors.primaryForeground : colors.foreground, fontFamily: "Inter_600SemiBold" }}>Unassigned</Text>
+                </Pressable>
+                {technicians.map((technicianOption) => (
+                  <Pressable
+                    key={technicianOption.id}
+                    accessibilityRole="button"
+                    disabled={!canEditAssignment}
+                    accessibilityState={{ selected: editFieldAgentId === technicianOption.id }}
+                    onPress={() => setEditFieldAgentId(technicianOption.id)}
+                    style={[styles.statusOption, { borderColor: colors.border, backgroundColor: editFieldAgentId === technicianOption.id ? colors.primary : colors.card }, !canEditAssignment && { opacity: 0.45 }]}
+                  >
+                    <Text style={{ color: editFieldAgentId === technicianOption.id ? colors.primaryForeground : colors.foreground, fontFamily: "Inter_600SemiBold" }}>{technicianOption.name}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              {!technicians.length ? <Text style={[styles.helper, labelColor]}>No active linked Technicians are available.</Text> : null}
+              <Text style={[styles.label, { color: colors.foreground }]}>Scheduled Visit</Text>
+              <View style={styles.buttonRow}>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={!canEditAssignment}
+                  onPress={() => openEditSchedulePicker("date")}
+                  style={[styles.secondaryButton, { borderColor: colors.border, flex: 1 }, !canEditAssignment && { opacity: 0.45 }]}
+                >
+                  <Text style={{ color: colors.primary, fontFamily: "Inter_600SemiBold" }}>
+                    {editScheduledAt ? editScheduledAt.toLocaleDateString() : "Select Date"}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={!canEditAssignment}
+                  onPress={() => openEditSchedulePicker("time")}
+                  style={[styles.secondaryButton, { borderColor: colors.border, flex: 1 }, !canEditAssignment && { opacity: 0.45 }]}
+                >
+                  <Text style={{ color: colors.primary, fontFamily: "Inter_600SemiBold" }}>
+                    {editScheduledAt ? editScheduledAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Select Time"}
+                  </Text>
+                </Pressable>
+              </View>
+              {editScheduledAt && canEditAssignment ? (
+                <Pressable onPress={() => setEditScheduledAt(null)}>
+                  <Text style={[styles.helper, { color: colors.destructive, marginTop: 8 }]}>Clear scheduled visit</Text>
+                </Pressable>
+              ) : null}
+            </View>
+
+            <View style={[styles.infoCard, cardStyle]}>
+              <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Template</Text>
+              <View style={styles.statusOptions}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: editTemplateId === null }}
+                  onPress={() => chooseEditTemplate(null)}
+                  style={[styles.statusOption, { borderColor: colors.border, backgroundColor: editTemplateId === null ? colors.primary : colors.card }]}
+                >
+                  <Text style={{ color: editTemplateId === null ? colors.primaryForeground : colors.foreground, fontFamily: "Inter_600SemiBold" }}>No Template</Text>
+                </Pressable>
+                {ticketTemplates.map((template) => (
+                  <Pressable
+                    key={template.id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: editTemplateId === template.id }}
+                    onPress={() => chooseEditTemplate(template.id)}
+                    style={[styles.statusOption, { borderColor: colors.border, backgroundColor: editTemplateId === template.id ? colors.primary : colors.card }]}
+                  >
+                    <Text style={{ color: editTemplateId === template.id ? colors.primaryForeground : colors.foreground, fontFamily: "Inter_600SemiBold" }}>
+                      {template.name}{template.isActive ? "" : " (Inactive)"}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              {editTemplateFields.map((field) => (
+                <View key={field.key}>
+                  <Text style={[styles.label, { color: colors.foreground }]}>
+                    {field.label}{field.required ? " *" : ""}
+                  </Text>
+                  <TextInput
+                    value={editTemplateValues[field.key] ?? ""}
+                    onChangeText={(value) => setEditTemplateValues((current) => ({ ...current, [field.key]: value }))}
+                    placeholder={field.label}
+                    placeholderTextColor={colors.mutedForeground}
+                    keyboardType={field.type === "number" ? "decimal-pad" : field.type === "phone" ? "phone-pad" : "default"}
+                    style={[styles.input, { color: colors.foreground, borderColor: colors.border }]}
+                  />
+                </View>
+              ))}
+            </View>
+
+            <View style={styles.buttonRow}>
+              <Pressable
+                disabled={isSaving}
+                onPress={() => setEditOpen(false)}
+                style={[styles.secondaryButton, { borderColor: colors.border, flex: 1 }]}
+              >
+                <Text style={{ color: colors.mutedForeground, fontFamily: "Inter_600SemiBold" }}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                disabled={isSaving}
+                onPress={() => void saveManagerEdit()}
+                style={[styles.primaryButton, actionStyle, { flex: 1 }]}
+              >
+                {isSaving ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Save Changes</Text>}
+              </Pressable>
+            </View>
+          </ScrollView>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={Platform.OS === "ios" && editOpen && editDatePickerMode !== null}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setEditDatePickerMode(null)}
+      >
+        <View style={[styles.overlay, { paddingTop: Math.max(insets.top, 24), paddingBottom: Math.max(insets.bottom, 24) }]}>
+          <View style={[styles.formCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+              {editDatePickerMode === "date" ? "Scheduled Date" : "Scheduled Time"}
+            </Text>
+            {editDatePickerMode ? (
+              <DateTimePicker
+                value={editDatePickerDraft}
+                mode={editDatePickerMode}
+                display="spinner"
+                onChange={(event, value) => {
+                  if (event.type === "set" && value) setEditDatePickerDraft(value);
+                }}
+                is24Hour
+                style={{ alignSelf: "stretch" }}
+              />
+            ) : null}
+            <View style={styles.buttonRow}>
+              <Pressable
+                onPress={() => setEditDatePickerMode(null)}
+                style={[styles.secondaryButton, { borderColor: colors.border, flex: 1 }]}
+              >
+                <Text style={{ color: colors.foreground, fontFamily: "Inter_600SemiBold" }}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                onPress={confirmEditDatePicker}
+                style={[styles.primaryButton, actionStyle, { flex: 1 }]}
+              >
+                <Text style={styles.primaryButtonText}>Set {editDatePickerMode}</Text>
+              </Pressable>
+            </View>
+          </View>
         </View>
       </Modal>
 
@@ -1355,6 +1747,8 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
     overflow: "hidden",
   },
+  statusOptions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 },
+  statusOption: { minHeight: 40, justifyContent: "center", borderWidth: 1, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 },
   emptyCard: {
     minHeight: 190,
     borderRadius: 14,

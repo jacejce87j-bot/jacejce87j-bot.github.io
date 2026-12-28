@@ -8,6 +8,7 @@
 import type { Agent } from './agent';
 import type { Contact } from './contact';
 import type { Organization } from './organization';
+import type { SupportDepartment } from './supportDepartment';
 import type { TicketAttachment } from './ticketAttachment';
 import type { TicketChannel } from './ticketChannel';
 import type { TicketPriority } from './ticketPriority';
@@ -25,6 +26,7 @@ export interface Ticket {
   priority: TicketPriority;
   type: TicketType;
   channel: TicketChannel;
+  department?: SupportDepartment | null;
   /** @nullable */
   assigneeId?: number | null;
   assignee?: Agent;

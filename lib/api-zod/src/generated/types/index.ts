@@ -54,6 +54,7 @@ export * from './slaPolicyInputPriority';
 export * from './slaPolicyPriority';
 export * from './slaPolicyUpdate';
 export * from './slaPolicyUpdatePriority';
+export * from './supportDepartment';
 export * from './tag';
 export * from './ticket';
 export * from './ticketAttachment';

@@ -124,6 +124,7 @@ router.get("/auth/user", (req: Request, res: Response) => {
           ...parsed.user,
           mustChangePassword: req.mustChangePassword ?? false,
           isSalesperson: req.isSalesperson ?? false,
+          department: req.agent?.department ?? null,
         }
         : null,
     });

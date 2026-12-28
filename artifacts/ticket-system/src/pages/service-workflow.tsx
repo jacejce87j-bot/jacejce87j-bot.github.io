@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { AppLayout } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -7,8 +7,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { getApiUrl, getAuthHeaders } from "@/lib/api";
 import { useSupportUser } from "@/hooks/use-support-user";
+import { getSchedulingPrefill } from "@/lib/service-workflow-scheduling";
 import {
   getListContactsQueryKey,
   getListOrganizationsQueryKey,
@@ -19,10 +23,21 @@ import {
   type TicketTemplateField,
 } from "@workspace/api-client-react";
 import { useUpload } from "@workspace/object-storage-web";
-import { formatDateTime } from "@/lib/utils";
-import { CalendarClock, ClipboardList, Loader2, Plus, RefreshCw, Wrench } from "lucide-react";
+import { formatDateTime, formatRelativeTime, getInitials } from "@/lib/utils";
+import { ArrowUpDown, CalendarClock, ClipboardList, Loader2, Plus, RefreshCw, Search, Wrench } from "lucide-react";
 
-type Stage = "open" | "assigned" | "in_hardware" | "in_software" | "ready_to_close" | "closed";
+type Stage =
+  | "intake"
+  | "triage"
+  | "awaiting_scheduling"
+  | "scheduled"
+  | "in_hardware"
+  | "hardware_complete"
+  | "software_verification"
+  | "software_verification_pending"
+  | "client_signoff"
+  | "accounts"
+  | "closed";
 type Technician = { id: number; name: string; userId: string | null };
 type StockLine = { id: number; stockItemId: number; name: string; unit: string; quantity: number; deductedAt: string | null };
 type JobPhoto = {
@@ -48,6 +63,8 @@ type JobCard = {
   ticketId: number;
   cardNumber: number;
   status: string;
+  createdAt?: string;
+  updatedAt?: string;
   fieldAgentId: number | null;
   scheduledAt: string | null;
   fleetNum: string | null;
@@ -109,20 +126,32 @@ type JobCardEditForm = {
 };
 type ServiceRow = {
   ticketId: number;
-  source: "service" | "ticket_assignment";
+  source: string;
   subject: string;
   organizationName: string | null;
   contactName: string | null;
   priority: string;
   serviceType: string;
+  workType: "remote" | "software_only" | "field_visit" | null;
   stage: Stage;
   softwareStatus: string;
+  softwarePreparationStatus: string;
+  accountsStatus: string | null;
+  createdAt: string;
   updatedAt: string;
-  lastJobCard: { id: number; cardNumber: number; status: string; scheduledAt: string | null } | null;
+  lastJobCard: {
+    id: number;
+    cardNumber: number;
+    status: string;
+    scheduledAt: string | null;
+    fieldAgentId: number | null;
+    fieldAgentName: string | null;
+  } | null;
 };
 type TicketDetail = {
   ticket: {
     id: number;
+    siteId: number | null;
     subject: string;
     description: string | null;
     priority: string;
@@ -143,12 +172,28 @@ type TicketDetail = {
     colour: string | null;
     siteName: string | null;
     siteAddress: string | null;
+    scheduledAt: string | null;
+    vesaNum: string | null;
   };
   workflow: {
-    source: "service" | "ticket_assignment";
+    source: string;
     serviceType: string;
+    workType: "remote" | "software_only" | "field_visit" | null;
+    workScope: string | null;
+    conversionReason: string | null;
     stage: Stage;
     softwareStatus: string;
+    softwarePreparationStatus: string;
+    softwarePreparationNotes: string | null;
+    softwareVerificationRequired: boolean;
+    softwareVerificationReason: string | null;
+    softwareExceptionReason: string | null;
+    softwareExceptionOwnerUserId: string | null;
+    softwareExceptionDueAt: string | null;
+    softwareRiskAcceptanceReason: string | null;
+    accountsStatus: string | null;
+    accountsReason: string | null;
+    accountsChecklist: Record<string, "done" | "not_applicable">;
     softwarePlatform: string | null;
     softwareUpdatedAt: string | null;
     unitUpdating: boolean | null;
@@ -192,13 +237,46 @@ function isRequiredTemplateField(field: TicketTemplateField) {
 }
 
 const stageLabels: Record<Stage, string> = {
-  open: "Open",
-  assigned: "Assigned",
+  intake: "Intake",
+  triage: "Triage",
+  awaiting_scheduling: "Awaiting Scheduling",
+  scheduled: "Scheduled",
   in_hardware: "In Hardware",
-  in_software: "In Software",
-  ready_to_close: "Ready to Close",
+  hardware_complete: "Hardware Complete",
+  software_verification: "Software Verification",
+  software_verification_pending: "Software Verification Pending",
+  client_signoff: "Client Sign-Off",
+  accounts: "Accounts",
   closed: "Closed",
 };
+
+const stageOptions = Object.entries(stageLabels) as Array<[Stage, string]>;
+
+function serviceStatusClass(status: string) {
+  switch (status) {
+    case "closed":
+    case "client_signed_off":
+      return "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200";
+    case "scheduled":
+    case "in_hardware":
+      return "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200";
+    case "pending":
+    case "awaiting_scheduling":
+    case "software_verification_pending":
+    case "follow_up_required":
+      return "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200";
+    case "failed":
+    case "visit_failed":
+      return "border-destructive/30 bg-destructive/10 text-destructive";
+    default:
+      return "border-border bg-muted text-muted-foreground";
+  }
+}
+
+function queueRelativeTime(value: string) {
+  const timestamp = new Date(value);
+  return Number.isNaN(timestamp.getTime()) ? "—" : formatRelativeTime(value);
+}
 
 function localDateTimeValue(value?: string | null) {
   const date = value ? new Date(value) : new Date();
@@ -380,7 +458,9 @@ async function apiRequest<T>(path: string, method = "GET", body?: unknown): Prom
 export default function ServiceWorkflowPage() {
   const { user } = useSupportUser();
   const isManager = user?.role === "admin" || user?.role === "supervisor";
-  const isAdmin = user?.role === "admin";
+  const canTriage = isManager || user?.department === "scheduling";
+  const canManageSoftware = isManager || user?.department === "software_support";
+  const canManageAccounts = isManager || user?.department === "accounts";
   const organizationsQuery = useListOrganizations({ limit: 200 }, {
     query: { enabled: isManager, queryKey: getListOrganizationsQueryKey({ limit: 200 }) },
   });
@@ -394,10 +474,12 @@ export default function ServiceWorkflowPage() {
   const { uploadFile, isUploading } = useUpload();
   const [mode, setMode] = useState<"manager" | "technician">("manager");
   const [rows, setRows] = useState<ServiceRow[]>([]);
+  const [stageTotals, setStageTotals] = useState<Record<Stage, number> | null>(null);
   const [technicianCards, setTechnicianCards] = useState<JobCard[]>([]);
   const [technicianName, setTechnicianName] = useState("");
   const [technicians, setTechnicians] = useState<Technician[]>([]);
   const [loading, setLoading] = useState(true);
+  const [queueError, setQueueError] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -455,7 +537,43 @@ export default function ServiceWorkflowPage() {
     vesa: "",
   });
   const [assignmentForms, setAssignmentForms] = useState<Record<number, { fieldAgentId: string; scheduledAt: string }>>({});
-  const [softwareResult, setSoftwareResult] = useState<"done" | "not_updating">("done");
+  const [softwareResult, setSoftwareResult] = useState<"verified" | "not_required" | "failed">("verified");
+  const [triageForm, setTriageForm] = useState({
+    workType: "field_visit" as "remote" | "software_only" | "field_visit",
+    workScope: "",
+    conversionReason: "",
+    siteName: "",
+    siteAddress: "",
+    reg: "",
+    fleetNum: "",
+    deviceId: "",
+  });
+  const [preparationStatus, setPreparationStatus] = useState<"prepared" | "not_required">("prepared");
+  const [preparationNotes, setPreparationNotes] = useState("");
+  const [accountsStatus, setAccountsStatus] = useState("pending");
+  const [accountsReason, setAccountsReason] = useState("");
+  const [accountsChecklist, setAccountsChecklist] = useState<Record<string, "done" | "not_applicable">>({
+    stockReconciled: "done",
+    pricingPresent: "done",
+    recurringBillingHandled: "done",
+    invoiceIssuedOrScheduled: "done",
+  });
+  const [softwareExceptionOwners, setSoftwareExceptionOwners] = useState<Array<{
+    id: string;
+    firstName: string | null;
+    lastName: string | null;
+    email: string | null;
+  }>>([]);
+  const [softwareExceptionError, setSoftwareExceptionError] = useState("");
+  const [softwareExceptionForm, setSoftwareExceptionForm] = useState({
+    reason: "",
+    ownerUserId: "",
+    dueAt: localDateTimeValue(new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()),
+  });
+  const [riskAcceptanceReason, setRiskAcceptanceReason] = useState("");
+  const [reverseConversionOpen, setReverseConversionOpen] = useState(false);
+  const [reverseConversionReason, setReverseConversionReason] = useState("");
+  const [reverseConversionDepartment, setReverseConversionDepartment] = useState("technical_support");
   const [softwareForm, setSoftwareForm] = useState({
     platform: "pilot",
     reason: "",
@@ -476,39 +594,147 @@ export default function ServiceWorkflowPage() {
   const [isDrawing, setIsDrawing] = useState(false);
   const signatureCanvas = useRef<HTMLCanvasElement>(null);
   const initialTicketOpened = useRef(false);
+  const [queueSearch, setQueueSearch] = useState(() => new URLSearchParams(window.location.search).get("q") ?? "");
+  const [stageFilter, setStageFilter] = useState(() => {
+    const value = new URLSearchParams(window.location.search).get("stage") ?? "all";
+    return value === "all" || stageOptions.some(([stage]) => stage === value) ? value : "all";
+  });
+  const [typeFilter, setTypeFilter] = useState(() => {
+    const value = new URLSearchParams(window.location.search).get("type") ?? "all";
+    return value === "all" || serviceTypeOptions.some(([option]) => option === value) ? value : "all";
+  });
+  const [assigneeFilter, setAssigneeFilter] = useState(() => {
+    const value = new URLSearchParams(window.location.search).get("assignee") ?? "all";
+    return value === "all" || value === "unassigned" || (/^\d+$/.test(value) && Number(value) > 0) ? value : "all";
+  });
+  const [queueSort, setQueueSort] = useState<"updated" | "age">(() =>
+    new URLSearchParams(window.location.search).get("sort") === "age" ? "age" : "updated"
+  );
+
+  useEffect(() => {
+    if (!canManageSoftware) return;
+    let active = true;
+    void apiRequest<{ users: typeof softwareExceptionOwners }>("/api/service-workflow/software-exception-owners")
+      .then(({ users }) => {
+        if (active) {
+          setSoftwareExceptionOwners(users);
+          setSoftwareExceptionError("");
+        }
+      })
+      .catch((loadError: unknown) => {
+        if (active) setSoftwareExceptionError(loadError instanceof Error ? loadError.message : "Unable to load Software verification owners.");
+      });
+    return () => { active = false; };
+  }, [canManageSoftware]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    for (const key of ["q", "stage", "type", "assignee", "sort"]) params.delete(key);
+    if (queueSearch.trim()) params.set("q", queueSearch.trim());
+    if (stageFilter !== "all") params.set("stage", stageFilter);
+    if (typeFilter !== "all") params.set("type", typeFilter);
+    if (assigneeFilter !== "all") params.set("assignee", assigneeFilter);
+    if (queueSort !== "updated") params.set("sort", queueSort);
+    const query = params.toString();
+    const nextUrl = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
+    window.history.replaceState(window.history.state, "", nextUrl);
+  }, [assigneeFilter, queueSearch, queueSort, stageFilter, typeFilter]);
+
+  const stageCounts = useMemo(() => {
+    const counts = Object.fromEntries(stageOptions.map(([stage]) => [stage, 0])) as Record<Stage, number>;
+    for (const row of rows) counts[row.stage] = (counts[row.stage] ?? 0) + 1;
+    return stageTotals ?? counts;
+  }, [rows, stageTotals]);
+  const allStageCount = stageOptions.reduce((total, [stage]) => total + stageCounts[stage], 0);
+
+  const filteredRows = rows;
+
+  const filteredTechnicianCards = useMemo(() => {
+    const search = queueSearch.trim().toLowerCase();
+    return technicianCards.filter((card) => {
+      if (!search) return true;
+      const jobCardNumber = `jc-${String(card.cardNumber).padStart(3, "0")} ${card.cardNumber}`;
+      return [
+        card.ticket?.subject,
+        card.ticket?.organizationName,
+        card.ticket?.contactName,
+        jobCardNumber,
+      ].some((value) => value?.toLowerCase().includes(search));
+    }).sort((a, b) => {
+      const aDate = queueSort === "age" ? a.createdAt : a.updatedAt;
+      const bDate = queueSort === "age" ? b.createdAt : b.updatedAt;
+      return queueSort === "age"
+        ? Date.parse(aDate ?? "") - Date.parse(bDate ?? "")
+        : Date.parse(bDate ?? "") - Date.parse(aDate ?? "");
+    });
+  }, [queueSearch, queueSort, technicianCards]);
+
+  const hasQueueFilters = Boolean(
+    queueSearch.trim() || stageFilter !== "all" || typeFilter !== "all" || assigneeFilter !== "all" || queueSort !== "updated",
+  );
+  const clearQueueFilters = () => {
+    setQueueSearch("");
+    setStageFilter("all");
+    setTypeFilter("all");
+    setAssigneeFilter("all");
+    setQueueSort("updated");
+  };
 
   const loadQueue = async () => {
     setLoading(true);
-    setError("");
+    setQueueError("");
     try {
+      const params = new URLSearchParams();
+      if (mode === "manager") {
+        if (queueSearch.trim()) params.set("q", queueSearch.trim());
+        if (stageFilter !== "all") params.set("stage", stageFilter);
+        if (typeFilter !== "all") params.set("type", typeFilter);
+        if (assigneeFilter !== "all") params.set("assigneeId", assigneeFilter);
+        params.set("sortBy", queueSort === "age" ? "createdAt" : "updatedAt");
+        params.set("sortDir", queueSort === "age" ? "asc" : "desc");
+      }
+      const query = params.toString();
       const payload = await apiRequest<{
         mode: "manager" | "technician";
         data: ServiceRow[] | JobCard[];
         technician?: { name: string };
-      }>("/api/service-workflow");
+        stageCounts?: Array<{ stage: Stage; count: number }>;
+      }>(`/api/service-workflow${query ? `?${query}` : ""}`);
       setMode(payload.mode);
       if (payload.mode === "manager") {
         setRows(payload.data as ServiceRow[]);
         setTechnicianCards([]);
         setTechnicianName("");
-        const [techPayload] = await Promise.all([
-          apiRequest<{ fieldAgents: Technician[] }>("/api/service-workflow/technicians"),
-        ]);
-        setTechnicians(techPayload.fieldAgents.filter((fieldAgent) => fieldAgent.userId));
+        const nextStageTotals = Object.fromEntries(stageOptions.map(([stage]) => [stage, 0])) as Record<Stage, number>;
+        for (const stageCount of payload.stageCounts ?? []) {
+          if (stageCount.stage in stageLabels) nextStageTotals[stageCount.stage] = stageCount.count;
+        }
+        setStageTotals(nextStageTotals);
+        if (canTriage) {
+          const techPayload = await apiRequest<{ fieldAgents: Technician[] }>("/api/service-workflow/technicians");
+          setTechnicians(techPayload.fieldAgents.filter((fieldAgent) => fieldAgent.userId));
+        } else {
+          setTechnicians([]);
+        }
       } else {
         setTechnicianCards(payload.data as JobCard[]);
         setTechnicianName(payload.technician?.name ?? "");
+        setStageTotals(null);
+        setStageFilter("all");
+        setTypeFilter("all");
+        setAssigneeFilter("all");
       }
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Unable to load Service Tickets.");
+      setQueueError(loadError instanceof Error ? loadError.message : "Unable to load Service Tickets.");
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    void loadQueue();
-  }, []);
+    const timeout = window.setTimeout(() => void loadQueue(), queueSearch ? 250 : 0);
+    return () => window.clearTimeout(timeout);
+  }, [assigneeFilter, canTriage, queueSearch, queueSort, stageFilter, typeFilter]);
 
   useEffect(() => {
     const loadDeviceTypes = async () => {
@@ -555,24 +781,37 @@ export default function ServiceWorkflowPage() {
     try {
       const detail = await apiRequest<TicketDetail>(`/api/service-workflow/${ticketId}`);
       setTicketDetail(detail);
+      const prefilledSchedule = getSchedulingPrefill(
+        detail.ticket,
+        detail.jobCards,
+        localDateTimeValue(),
+      );
       setScheduleForm({
-        fieldAgentId: "",
-        scheduledAt: localDateTimeValue(),
-        fleetNum: detail.ticket.fleetNum ?? "",
-        reg: detail.ticket.reg ?? "",
-        deviceId: detail.ticket.deviceId ?? "",
-        deviceType: detail.ticket.deviceType ?? "",
-        deviceCell: detail.ticket.deviceCellNo ?? "",
-        trackingImei: detail.ticket.trackingImei ?? "",
-        trackingType: detail.ticket.trackingType ?? "",
-        trackingCellNum: detail.ticket.trackingCellNum ?? "",
-        make: detail.ticket.make ?? "",
-        model: detail.ticket.model ?? "",
-        colour: detail.ticket.colour ?? "",
-        vesa: "",
+        ...prefilledSchedule,
+        scheduledAt: localDateTimeValue(prefilledSchedule.scheduledAt),
       });
       setResolutionNote(detail.workflow.resolutionNote ?? "");
-      setSoftwareResult("done");
+      setSoftwareResult("verified");
+      setTriageForm({
+        workType: detail.workflow.workType ?? "field_visit",
+        workScope: detail.workflow.workScope ?? detail.ticket.description ?? "",
+        conversionReason: detail.workflow.conversionReason ?? "",
+        siteName: detail.ticket.siteName ?? "",
+        siteAddress: detail.ticket.siteAddress ?? "",
+        reg: detail.ticket.reg ?? "",
+        fleetNum: detail.ticket.fleetNum ?? "",
+        deviceId: detail.ticket.deviceId ?? "",
+      });
+      setPreparationStatus(detail.workflow.softwarePreparationStatus === "not_required" ? "not_required" : "prepared");
+      setPreparationNotes(detail.workflow.softwarePreparationNotes ?? "");
+      setAccountsStatus(detail.workflow.accountsStatus ?? "pending");
+      setAccountsReason(detail.workflow.accountsReason ?? "");
+      setAccountsChecklist(detail.workflow.accountsChecklist ?? {
+        stockReconciled: "done",
+        pricingPresent: "done",
+        recurringBillingHandled: "done",
+        invoiceIssuedOrScheduled: "done",
+      });
       setSoftwareForm({
         platform: "pilot",
         reason: "",
@@ -656,7 +895,7 @@ export default function ServiceWorkflowPage() {
 
   const refreshAfterAction = async (ticketId?: number, jobCardId?: number) => {
     await loadQueue();
-    if (ticketId && isManager) await openTicket(ticketId);
+    if (ticketId && (canTriage || canManageSoftware || canManageAccounts)) await openTicket(ticketId);
     if (jobCardId) await openJobCard(jobCardId);
   };
 
@@ -746,6 +985,81 @@ export default function ServiceWorkflowPage() {
     }
   };
 
+  const submitTriage = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!ticketDetail) return;
+    setSaving(true);
+    setError("");
+    try {
+      await apiRequest(`/api/service-workflow/${ticketDetail.ticket.id}/triage`, "POST", {
+        ...triageForm,
+        serviceType: ticketDetail.workflow.serviceType,
+        siteId: ticketDetail.ticket.siteId,
+        siteName: triageForm.siteName.trim() || null,
+        siteAddress: triageForm.siteAddress.trim() || null,
+        fleetNum: triageForm.fleetNum.trim() || null,
+        reg: triageForm.reg.trim() || null,
+        deviceId: triageForm.deviceId.trim() || null,
+        deviceType: ticketDetail.ticket.deviceType,
+        deviceCell: ticketDetail.ticket.deviceCellNo,
+        trackingImei: ticketDetail.ticket.trackingImei,
+        trackingType: ticketDetail.ticket.trackingType,
+        trackingCellNum: ticketDetail.ticket.trackingCellNum,
+        make: ticketDetail.ticket.make,
+        model: ticketDetail.ticket.model,
+        colour: ticketDetail.ticket.colour,
+        softwarePreparationStatus: "pending",
+      });
+      setNotice("Triage decision recorded.");
+      await refreshAfterAction(ticketDetail.ticket.id);
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Unable to save the triage decision.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const reverseFieldWorkConversion = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!ticketDetail) return;
+    setSaving(true);
+    setError("");
+    try {
+      await apiRequest(`/api/service-workflow/${ticketDetail.ticket.id}/reverse-conversion`, "POST", {
+        reason: reverseConversionReason,
+        department: reverseConversionDepartment,
+      });
+      setReverseConversionOpen(false);
+      setReverseConversionReason("");
+      setNotice("Field-work conversion reversed and logged.");
+      await loadQueue();
+      setTicketDetail(null);
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Unable to reverse the field-work conversion.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submitSoftwarePreparation = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!ticketDetail) return;
+    setSaving(true);
+    setError("");
+    try {
+      await apiRequest(`/api/service-workflow/${ticketDetail.ticket.id}/software-preparation`, "POST", {
+        status: preparationStatus,
+        notes: preparationNotes,
+      });
+      setNotice("Software preparation updated.");
+      await refreshAfterAction(ticketDetail.ticket.id);
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Unable to update Software preparation.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const assignJobCard = async (jobCardId: number) => {
     const form = assignmentForms[jobCardId];
     if (!form) return;
@@ -805,7 +1119,7 @@ export default function ServiceWorkflowPage() {
     setSaving(true);
     setError("");
     try {
-      const editableAssignment = ["awaiting_scheduling", "assigned"].includes(cardDetail.status);
+      const editableAssignment = ["awaiting_scheduling", "scheduled"].includes(cardDetail.status);
       await apiRequest(`/api/service-workflow/job-cards/${cardDetail.id}`, "PATCH", {
         ...(editableAssignment ? {
           fieldAgentId: editJobCardForm.fieldAgentId ? Number(editJobCardForm.fieldAgentId) : null,
@@ -859,22 +1173,82 @@ export default function ServiceWorkflowPage() {
     setSaving(true);
     setError("");
     try {
-      const body = softwareResult === "done"
+      const body = softwareResult === "verified"
         ? {
-          result: "done",
+          action: "verified",
           platform: softwareForm.platform,
           notes: softwareForm.notes,
-          vin: softwareForm.vin,
-          engine: softwareForm.engine,
-          odo: softwareForm.odo,
-          cameraChannels: softwareForm.cameraChannels,
         }
-        : { result: "not_updating", reason: softwareForm.reason, notes: softwareForm.notes };
+        : softwareResult === "not_required"
+          ? { action: "not_required", reason: softwareForm.reason, notes: softwareForm.notes }
+          : { action: "failed", reason: softwareForm.reason, notes: softwareForm.notes };
       await apiRequest(`/api/service-workflow/${ticketDetail.ticket.id}/software`, "POST", body);
-      setNotice(softwareResult === "done" ? "Software marked Done; Ticket is ready to close." : "Rework Job Card sent to Scheduling.");
+      setNotice(softwareResult === "verified"
+        ? "Software verified."
+        : softwareResult === "not_required"
+          ? "Software verification marked not required."
+          : "Software verification failed; the visit has been returned to troubleshooting or follow-up.");
       await refreshAfterAction(ticketDetail.ticket.id);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Unable to save the Software result.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submitSoftwareException = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!ticketDetail) return;
+    setSaving(true);
+    setError("");
+    try {
+      await apiRequest(`/api/service-workflow/${ticketDetail.ticket.id}/software-exception`, "POST", {
+        reason: softwareExceptionForm.reason,
+        ownerUserId: softwareExceptionForm.ownerUserId,
+        dueAt: new Date(softwareExceptionForm.dueAt).toISOString(),
+      });
+      setNotice("Post-visit Software verification exception recorded with an owner and due time.");
+      await refreshAfterAction(ticketDetail.ticket.id);
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Unable to approve the Software verification exception.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const acceptSoftwareRisk = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!ticketDetail) return;
+    setSaving(true);
+    setError("");
+    try {
+      await apiRequest(`/api/service-workflow/${ticketDetail.ticket.id}/software-risk-acceptance`, "POST", {
+        reason: riskAcceptanceReason,
+      });
+      setNotice("Software verification risk acceptance recorded.");
+      await refreshAfterAction(ticketDetail.ticket.id);
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Unable to accept the Software verification risk.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submitAccountsDisposition = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!ticketDetail) return;
+    setSaving(true);
+    setError("");
+    try {
+      await apiRequest(`/api/service-workflow/${ticketDetail.ticket.id}/accounts`, "POST", {
+        status: accountsStatus,
+        reason: accountsReason,
+        ...(accountsStatus === "cleared" ? { checklist: accountsChecklist } : {}),
+      });
+      setNotice("Accounts disposition recorded.");
+      await refreshAfterAction(ticketDetail.ticket.id);
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Unable to save the Accounts disposition.");
     } finally {
       setSaving(false);
     }
@@ -927,7 +1301,7 @@ export default function ServiceWorkflowPage() {
         noStockUsed,
         photos: jobPhotos,
       });
-      setNotice("Hardware work completed. Collect the client signature to solve this Job Card.");
+      setNotice("Hardware work completed. Software verification and client sign-off are tracked separately.");
       await refreshAfterAction(undefined, cardDetail.id);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Unable to complete the Job Card.");
@@ -1004,7 +1378,7 @@ export default function ServiceWorkflowPage() {
       const uploaded = await uploadFile(file);
       if (!uploaded) throw new Error("Signature image upload failed.");
       await apiRequest(`/api/service-workflow/job-cards/${cardDetail.id}/signature`, "POST", { objectPath: uploaded.objectPath });
-      setNotice("Client sign-off recorded. The solved Job Card is locked.");
+      setNotice("Client sign-off recorded for this visit.");
       await refreshAfterAction(undefined, cardDetail.id);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Unable to save the client signature.");
@@ -1020,7 +1394,7 @@ export default function ServiceWorkflowPage() {
     setError("");
     try {
       await apiRequest(`/api/service-workflow/job-cards/${cardDetail.id}/unlock`, "POST", { reason: unlockReason });
-      setNotice("Job Card unlocked. Previous signature records remain in its history.");
+      setNotice("A new follow-up visit is required. The signed-off visit remains in history.");
       await refreshAfterAction(ticketDetail?.ticket.id, cardDetail.id);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Unable to unlock the Job Card.");
@@ -1095,7 +1469,7 @@ export default function ServiceWorkflowPage() {
           <div>
             <h1 className="text-3xl font-bold tracking-tight">Service Tickets</h1>
             <p className="text-muted-foreground">
-              {mode === "technician" ? `Your Job Card queue${technicianName ? ` · ${technicianName}` : ""}` : "Schedule Job Cards, manage Software, and close completed service Tickets."}
+              {mode === "technician" ? `Your Job Card Queue${technicianName ? ` · ${technicianName}` : ""}` : "Schedule Job Cards, manage software, and close completed service tickets."}
             </p>
           </div>
           <div className="flex gap-2">
@@ -1114,58 +1488,208 @@ export default function ServiceWorkflowPage() {
         {error && <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">{error}</div>}
         {notice && <div role="status" className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm">{notice}</div>}
 
-        {loading ? (
-          <div className="flex items-center gap-2 py-12 text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading service work…</div>
+        {queueError ? (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive">
+            <span>{queueError}</span>
+            <Button type="button" variant="outline" onClick={() => void loadQueue()} disabled={loading}>
+              {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
+              Retry
+            </Button>
+          </div>
+        ) : loading ? (
+          mode === "manager" ? (
+            <Card>
+              <CardHeader><CardTitle>Service Ticket Queue</CardTitle></CardHeader>
+              <CardContent>
+                <div className="animate-pulse space-y-3" aria-label="Loading Service Tickets">
+                  {Array.from({ length: 6 }, (_, index) => (
+                    <div key={index} className="grid grid-cols-4 gap-4 border-b py-3 last:border-0 md:grid-cols-8">
+                      {Array.from({ length: 8 }, (_, cell) => <div key={cell} className="h-4 rounded bg-muted" />)}
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3" aria-label="Loading Job Cards">
+              {Array.from({ length: 6 }, (_, index) => <div key={index} className="h-40 animate-pulse rounded-lg bg-muted" />)}
+            </div>
+          )
         ) : mode === "manager" ? (
           <Card>
-            <CardHeader><CardTitle>Service Ticket queue</CardTitle></CardHeader>
-            <CardContent>
-              {rows.length ? (
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[760px] text-sm">
-                    <thead><tr className="border-b text-left text-muted-foreground">
-                      <th className="p-2">Ticket</th><th className="p-2">Organisation / Contact</th><th className="p-2">Type</th><th className="p-2">Stage</th><th className="p-2">Latest JC</th><th className="p-2">Updated</th>
-                    </tr></thead>
-                    <tbody>{rows.map((row) => (
-                      <tr key={row.ticketId} className="cursor-pointer border-b last:border-0 hover:bg-muted/40" onClick={() => void openTicket(row.ticketId)}>
-                        <td className="p-2 font-medium">
-                          {row.subject}
-                          {row.source === "ticket_assignment" && <span className="ml-2 text-xs font-normal text-muted-foreground">Standard ticket</span>}
-                        </td>
-                        <td className="p-2">{row.organizationName || "—"}<span className="block text-xs text-muted-foreground">{row.contactName || "—"}</span></td>
-                        <td className="p-2">{serviceTypeOptions.find(([value]) => value === row.serviceType)?.[1] ?? row.serviceType}</td>
-                        <td className="p-2"><span className="rounded-full bg-muted px-2 py-1 text-xs">{stageLabels[row.stage] ?? row.stage}</span></td>
-                        <td className="p-2">{row.lastJobCard ? `JC-${String(row.lastJobCard.cardNumber).padStart(3, "0")} · ${row.lastJobCard.status.replaceAll("_", " ")}` : "No JC"}</td>
-                        <td className="p-2 text-muted-foreground">{formatDateTime(row.updatedAt)}</td>
-                      </tr>
-                    ))}</tbody>
-                  </table>
+            <CardHeader className="space-y-4">
+              <CardTitle>Service Ticket Queue</CardTitle>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Filter Service Tickets by Stage">
+                <Button type="button" size="sm" variant={stageFilter === "all" ? "default" : "outline"} aria-pressed={stageFilter === "all"} onClick={() => setStageFilter("all")}>
+                  All <span className="ml-1 tabular-nums">{allStageCount}</span>
+                </Button>
+                {stageOptions.map(([stage, label]) => (
+                  <Button key={stage} type="button" size="sm" variant={stageFilter === stage ? "default" : "outline"} aria-pressed={stageFilter === stage} onClick={() => setStageFilter(stage)}>
+                    {label} <span className="ml-1 tabular-nums">{stageCounts[stage]}</span>
+                  </Button>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative min-w-56 flex-1">
+                  <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    aria-label="Search Service Tickets"
+                    placeholder="Search ticket, organisation, contact or JC"
+                    value={queueSearch}
+                    onChange={(event) => setQueueSearch(event.target.value)}
+                    className="pl-9"
+                  />
                 </div>
-              ) : <p className="py-8 text-center text-sm text-muted-foreground">No Service Tickets yet.</p>}
+                <Select value={typeFilter} onValueChange={setTypeFilter}>
+                  <SelectTrigger className="w-40" aria-label="Filter by Type"><SelectValue placeholder="All Types" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Types</SelectItem>
+                    {serviceTypeOptions.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <Select value={assigneeFilter} onValueChange={setAssigneeFilter}>
+                  <SelectTrigger className="w-48" aria-label="Filter by Technician"><SelectValue placeholder="All Technicians" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Technicians</SelectItem>
+                    <SelectItem value="unassigned">Unassigned</SelectItem>
+                    {technicians.map((technician) => <SelectItem key={technician.id} value={String(technician.id)}>{technician.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <Select value={queueSort} onValueChange={(value) => setQueueSort(value as "updated" | "age")}>
+                  <SelectTrigger className="w-48" aria-label="Sort Service Tickets"><ArrowUpDown className="mr-2 h-4 w-4" /><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="updated">Updated (Newest First)</SelectItem>
+                    <SelectItem value="age">Age (Oldest First)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </CardHeader>
+            <CardContent>
+              {filteredRows.length ? (
+                <div className="max-h-[65vh] overflow-auto rounded-md border">
+                  <Table className="min-w-[1120px] text-sm">
+                    <TableHeader className="sticky top-0 z-10 bg-background">
+                      <TableRow>
+                        <TableHead>Ticket</TableHead>
+                        <TableHead>Organisation / Contact</TableHead>
+                        <TableHead>Type</TableHead>
+                        <TableHead>Stage</TableHead>
+                        <TableHead>Owner / Next Action</TableHead>
+                        <TableHead>Latest JC</TableHead>
+                        <TableHead>Age</TableHead>
+                        <TableHead>Updated</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredRows.map((row) => (
+                        <TableRow
+                          key={row.ticketId}
+                          tabIndex={0}
+                          role="link"
+                          aria-label={`Open Service Ticket ${row.subject || row.ticketId}`}
+                          className="cursor-pointer"
+                          onClick={() => void openTicket(row.ticketId)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              void openTicket(row.ticketId);
+                            }
+                          }}
+                        >
+                          <TableCell className="max-w-64 truncate font-medium">
+                            {row.subject || `Ticket #${row.ticketId}`}
+                            {row.source === "ticket_assignment" && <span className="ml-2 text-xs font-normal text-muted-foreground">Standard Ticket</span>}
+                          </TableCell>
+                          <TableCell>
+                            <span className="block max-w-56 truncate">{row.organizationName || "No Organisation"}</span>
+                            <span className="block max-w-56 truncate text-xs text-muted-foreground">{row.contactName || "No Contact"}</span>
+                          </TableCell>
+                          <TableCell>{serviceTypeOptions.find(([value]) => value === row.serviceType)?.[1] ?? row.serviceType}</TableCell>
+                          <TableCell>
+                            <Badge variant="outline" className={serviceStatusClass(row.stage)}>{stageLabels[row.stage] ?? row.stage}</Badge>
+                          </TableCell>
+                          <TableCell>
+                            {row.lastJobCard?.fieldAgentName ? (
+                              <span className="flex items-center gap-2">
+                                <Avatar className="h-7 w-7"><AvatarFallback className="text-[10px]">{getInitials(row.lastJobCard.fieldAgentName)}</AvatarFallback></Avatar>
+                                <span className="max-w-36 truncate">{row.lastJobCard.fieldAgentName}</span>
+                              </span>
+                            ) : <span className="text-muted-foreground">Unassigned</span>}
+                          </TableCell>
+                          <TableCell>
+                            {row.lastJobCard ? (
+                              <span className="flex items-center gap-2">
+                                <span className="font-medium">JC-{String(row.lastJobCard.cardNumber).padStart(3, "0")}</span>
+                                <Badge variant="outline" className={`capitalize ${serviceStatusClass(row.lastJobCard.status)}`}>
+                                  {row.lastJobCard.status.replaceAll("_", " ")}
+                                </Badge>
+                              </span>
+                            ) : <span className="text-muted-foreground">No JC</span>}
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap">
+                            <time dateTime={row.createdAt} title={formatDateTime(row.createdAt)}>{queueRelativeTime(row.createdAt)}</time>
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap text-muted-foreground">
+                            <time dateTime={row.updatedAt} title={formatDateTime(row.updatedAt)}>{queueRelativeTime(row.updatedAt)}</time>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              ) : (
+                <div className="py-10 text-center">
+                  <p className="text-sm text-muted-foreground">
+                    {hasQueueFilters ? "No Service Tickets match these filters." : "No Service Tickets are available in the queue."}
+                  </p>
+                  {hasQueueFilters && <Button type="button" variant="outline" size="sm" className="mt-3" onClick={clearQueueFilters}>Clear Filters</Button>}
+                </div>
+              )}
             </CardContent>
           </Card>
         ) : (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {technicianCards.map((card) => (
-              <Card key={card.id} className="cursor-pointer transition-colors hover:bg-muted/30" onClick={() => void openJobCard(card.id)}>
-                <CardHeader className="pb-3">
-                  <CardTitle className="flex items-center justify-between text-base">
-                    <span>JC-{String(card.cardNumber).padStart(3, "0")} · TKT-{card.ticketId}</span>
-                    <span className="text-xs font-normal capitalize text-muted-foreground">{card.status.replaceAll("_", " ")}</span>
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2 text-sm">
-                  <p className="font-medium">{card.ticket?.organizationName || card.ticket?.subject || "Service visit"}</p>
-                  <p className="text-muted-foreground">{card.ticket?.contactName || "Contact not available"} · {card.ticket?.siteName || card.ticket?.siteAddress || "Site not specified"}</p>
-                  <p>Reg {card.reg} · Device {card.deviceId}</p>
-                  <p className="flex items-center gap-2 text-muted-foreground"><CalendarClock className="h-4 w-4" />{card.scheduledAt ? formatDateTime(card.scheduledAt) : "Not scheduled"}</p>
-                  <Button type="button" size="sm" variant="outline" onClick={(event) => { event.stopPropagation(); void openJobCard(card.id); }}>
-                    Open Job Card
-                  </Button>
-                </CardContent>
-              </Card>
-            ))}
-            {!technicianCards.length && <Card className="md:col-span-2 xl:col-span-3"><CardContent className="py-10 text-center text-sm text-muted-foreground">No Job Cards are assigned to your queue.</CardContent></Card>}
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-56 flex-1">
+                <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input aria-label="Search Job Cards" placeholder="Search ticket, organisation, contact or JC" value={queueSearch} onChange={(event) => setQueueSearch(event.target.value)} className="pl-9" />
+              </div>
+              <Select value={queueSort} onValueChange={(value) => setQueueSort(value as "updated" | "age")}>
+                <SelectTrigger className="w-48" aria-label="Sort Job Cards"><ArrowUpDown className="mr-2 h-4 w-4" /><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="updated">Updated (Newest First)</SelectItem>
+                  <SelectItem value="age">Age (Oldest First)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            {filteredTechnicianCards.length ? (
+              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {filteredTechnicianCards.map((card) => (
+                  <Card key={card.id} className="cursor-pointer transition-colors hover:bg-muted/30" onClick={() => void openJobCard(card.id)}>
+                    <CardHeader className="pb-3">
+                      <CardTitle className="flex items-center justify-between text-base">
+                        <span>JC-{String(card.cardNumber).padStart(3, "0")} · TKT-{card.ticketId}</span>
+                        <Badge variant="outline" className={`text-xs font-normal capitalize ${serviceStatusClass(card.status)}`}>{card.status.replaceAll("_", " ")}</Badge>
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-2 text-sm">
+                      <p className="font-medium">{card.ticket?.organizationName || card.ticket?.subject || "Service Visit"}</p>
+                      <p className="text-muted-foreground">{card.ticket?.contactName || "Contact not available"} · {card.ticket?.siteName || card.ticket?.siteAddress || "Site not specified"}</p>
+                      <p>Reg {card.reg} · Device {card.deviceId}</p>
+                      <p className="flex items-center gap-2 text-muted-foreground"><CalendarClock className="h-4 w-4" />{card.scheduledAt ? formatDateTime(card.scheduledAt) : "Not Scheduled"}</p>
+                      <Button type="button" size="sm" variant="outline" onClick={(event) => { event.stopPropagation(); void openJobCard(card.id); }}>
+                        Open Job Card
+                      </Button>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+            ) : (
+              <Card><CardContent className="py-10 text-center text-sm text-muted-foreground">
+                {hasQueueFilters ? "No Job Cards match these filters." : "No Job Cards are assigned to your queue."}
+                {hasQueueFilters && <div><Button type="button" variant="outline" size="sm" className="mt-3" onClick={clearQueueFilters}>Clear Filters</Button></div>}
+              </CardContent></Card>
+            )}
           </div>
         )}
       </div>
@@ -1226,7 +1750,7 @@ export default function ServiceWorkflowPage() {
             {sitesError && <p className="text-sm text-destructive">{sitesError}</p>}
             <div className="space-y-2"><Label>Description *</Label><Textarea required maxLength={20_000} value={newTicket.description} onChange={(event) => setNewTicket((current) => ({ ...current, description: event.target.value }))} /></div>
             <div>
-              <h3 className="mb-2 text-sm font-medium">Optional details at initial capture</h3>
+              <h3 className="mb-2 text-sm font-medium">Optional Details at Initial Capture</h3>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {([
                   ["fleetNum", "Reg / Fleet Number"],
@@ -1265,9 +1789,18 @@ export default function ServiceWorkflowPage() {
                 <DialogTitle>{ticketDetail.ticket.subject}</DialogTitle>
                 <DialogDescription>TKT-{ticketDetail.ticket.id} · {stageLabels[ticketDetail.workflow.stage]} · {ticketDetail.contact?.name || "Contact"} · {ticketDetail.organization?.name || "Organisation"}</DialogDescription>
               </DialogHeader>
+              {canTriage
+                && ticketDetail.workflow.source === "ticket_conversion"
+                && ticketDetail.workflow.workType === "field_visit"
+                && ((ticketDetail.workflow.stage === "awaiting_scheduling" && ticketDetail.jobCards.length === 0)
+                  || (ticketDetail.workflow.stage === "scheduled" && isManager && ticketDetail.jobCards.length > 0 && ticketDetail.jobCards.every((card) => card.status === "scheduled"))) && (
+                <Button type="button" variant="outline" className="w-fit" onClick={() => setReverseConversionOpen(true)}>
+                  Reverse Field-Work Conversion
+                </Button>
+              )}
               <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
                 <div className="space-y-4">
-                  <Card><CardHeader><CardTitle className="text-base">Customer request</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
+                  <Card><CardHeader><CardTitle className="text-base">Customer Request</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
                     <p className="whitespace-pre-wrap">{ticketDetail.ticket.description}</p>
                     <p className="text-muted-foreground">{ticketDetail.ticket.siteName || ticketDetail.ticket.siteAddress || ticketDetail.organization?.address || "No service address on file"}</p>
                     <p className="text-muted-foreground">{ticketDetail.contact?.email || ""}{ticketDetail.contact?.phone ? ` · ${ticketDetail.contact.phone}` : ""}</p>
@@ -1301,82 +1834,176 @@ export default function ServiceWorkflowPage() {
                       </div>
                     ))}
                     {!ticketDetail.jobCards.length && <p className="text-sm text-muted-foreground">No visit has been scheduled. The Ticket can remain open until all Job Card details are available.</p>}
-                    {["open", "assigned"].includes(ticketDetail.workflow.stage) && (
+                    {canTriage && ["intake", "triage"].includes(ticketDetail.workflow.stage) && (
+                      <form onSubmit={submitTriage} className="space-y-3 rounded-md border bg-muted/20 p-4">
+                        <h3 className="font-medium">Triage Decision</h3>
+                        <div className="space-y-1"><Label>Work Required</Label><Select value={triageForm.workType} onValueChange={(workType: "remote" | "software_only" | "field_visit") => setTriageForm((current) => ({ ...current, workType }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="remote">Remote Support</SelectItem><SelectItem value="software_only">Software Work Only</SelectItem><SelectItem value="field_visit">Field Visit</SelectItem></SelectContent></Select></div>
+                        <div className="space-y-1"><Label>Work Scope *</Label><Textarea required value={triageForm.workScope} onChange={(event) => setTriageForm((current) => ({ ...current, workScope: event.target.value }))} /></div>
+                        <div className="space-y-1"><Label>Triage Reason *</Label><Textarea required value={triageForm.conversionReason} onChange={(event) => setTriageForm((current) => ({ ...current, conversionReason: event.target.value }))} /></div>
+                        {triageForm.workType === "field_visit" && (
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <div className="space-y-1"><Label>Site Name *</Label><Input value={triageForm.siteName} onChange={(event) => setTriageForm((current) => ({ ...current, siteName: event.target.value }))} /></div>
+                            <div className="space-y-1"><Label>Service Address *</Label><Input value={triageForm.siteAddress} onChange={(event) => setTriageForm((current) => ({ ...current, siteAddress: event.target.value }))} /></div>
+                            <div className="space-y-1"><Label>Registration</Label><Input value={triageForm.reg} onChange={(event) => setTriageForm((current) => ({ ...current, reg: event.target.value }))} /></div>
+                            <div className="space-y-1"><Label>Fleet Number</Label><Input value={triageForm.fleetNum} onChange={(event) => setTriageForm((current) => ({ ...current, fleetNum: event.target.value }))} /></div>
+                            <div className="space-y-1"><Label>Device / Asset ID</Label><Input value={triageForm.deviceId} onChange={(event) => setTriageForm((current) => ({ ...current, deviceId: event.target.value }))} /></div>
+                            <p className="self-center text-xs text-muted-foreground">An asset identifier is required except for Removal or Other work.</p>
+                          </div>
+                        )}
+                        <Button
+                          type="submit"
+                          disabled={saving
+                            || !triageForm.workScope.trim()
+                            || !triageForm.conversionReason.trim()
+                            || (triageForm.workType === "field_visit"
+                              && ((!triageForm.siteName.trim() && !ticketDetail.ticket.siteId)
+                                || (!triageForm.siteAddress.trim() && !ticketDetail.ticket.siteId)
+                                || (!["removal", "other"].includes(ticketDetail.workflow.serviceType)
+                                  && !triageForm.reg.trim()
+                                  && !triageForm.fleetNum.trim()
+                                  && !triageForm.deviceId.trim())))}
+                        >
+                          {saving ? "Saving…" : "Record Triage Decision"}
+                        </Button>
+                      </form>
+                    )}
+                    {canManageSoftware && ticketDetail.workflow.stage === "awaiting_scheduling" && (
+                      <form onSubmit={submitSoftwarePreparation} className="space-y-3 rounded-md border bg-muted/20 p-4">
+                        <h3 className="font-medium">Pre-Visit Software Preparation</h3>
+                        <div className="space-y-1"><Label>Preparation Outcome</Label><Select value={preparationStatus} onValueChange={(status: "prepared" | "not_required") => setPreparationStatus(status)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="prepared">Prepared</SelectItem><SelectItem value="not_required">Not Required</SelectItem></SelectContent></Select></div>
+                        <div className="space-y-1"><Label>{preparationStatus === "not_required" ? "Reason *" : "Preparation Notes"}</Label><Textarea required={preparationStatus === "not_required"} value={preparationNotes} onChange={(event) => setPreparationNotes(event.target.value)} /></div>
+                        <Button type="submit" disabled={saving || (preparationStatus === "not_required" && !preparationNotes.trim())}>{saving ? "Saving…" : "Save Preparation"}</Button>
+                      </form>
+                    )}
+                    {canTriage && ticketDetail.workflow.stage === "awaiting_scheduling" && ticketDetail.workflow.workType === "field_visit" && (
                       <form onSubmit={scheduleJobCard} className="space-y-3 rounded-md border bg-muted/20 p-4">
-                        <h3 className="font-medium">Create and assign next Job Card</h3>
+                        <h3 className="font-medium">Schedule Field Visit</h3>
+                        {ticketDetail.workflow.softwarePreparationStatus === "pending" && <p className="text-sm text-amber-700">Software preparation must be completed or explicitly marked not required before scheduling.</p>}
                         <div className="grid gap-3 sm:grid-cols-2">
                           <div className="space-y-1"><Label>Technician *</Label><Select value={scheduleForm.fieldAgentId} onValueChange={(fieldAgentId) => setScheduleForm((current) => ({ ...current, fieldAgentId }))}><SelectTrigger><SelectValue placeholder="Select linked Technician" /></SelectTrigger><SelectContent>{technicians.map((technician) => <SelectItem key={technician.id} value={String(technician.id)}>{technician.name}</SelectItem>)}</SelectContent></Select></div>
-                          <div className="space-y-1"><Label>Scheduled date *</Label><Input type="datetime-local" required value={scheduleForm.scheduledAt} onChange={(event) => setScheduleForm((current) => ({ ...current, scheduledAt: event.target.value }))} /></div>
+                          <div className="space-y-1"><Label>Scheduled Date *</Label><Input type="datetime-local" required value={scheduleForm.scheduledAt} onChange={(event) => setScheduleForm((current) => ({ ...current, scheduledAt: event.target.value }))} /></div>
                           {([
-                            ["fleetNum", "Fleet Number"],
-                            ["reg", "Registration"],
-                            ["deviceId", "Device ID"],
-                            ["deviceType", "Device Type"],
-                            ["deviceCell", "Device Cell"],
-                            ["trackingImei", "Tracker IMEI"],
-                            ["trackingType", "Tracker Type"],
-                            ["trackingCellNum", "Tracker Cell"],
-                            ["make", "Vehicle Make"],
-                            ["model", "Vehicle Model"],
-                            ["colour", "Vehicle Colour"],
-                            ["vesa", "VESA (required for installs)"],
+                            ["fleetNum", "Fleet Number"], ["reg", "Registration"], ["deviceId", "Device ID"],
+                            ["deviceType", "Device Type"], ["deviceCell", "Device Cell"], ["trackingImei", "Tracker IMEI"],
+                            ["trackingType", "Tracker Type"], ["trackingCellNum", "Tracker Cell"], ["make", "Vehicle Make"],
+                            ["model", "Vehicle Model"], ["colour", "Vehicle Colour"], ["vesa", "VESA (required for installs)"],
                           ] as const).map(([key, label]) => (
-                              <div key={key} className="space-y-1"><Label>{label}</Label><Input required={["deviceId", "deviceType", "deviceCell", "make", "model", "colour"].includes(key)} value={scheduleForm[key]} onChange={(event) => setScheduleForm((current) => ({ ...current, [key]: event.target.value }))} /></div>
+                            <div key={key} className="space-y-1"><Label>{label}</Label><Input required={["deviceId", "deviceType", "deviceCell", "make", "model", "colour"].includes(key)} value={scheduleForm[key]} onChange={(event) => setScheduleForm((current) => ({ ...current, [key]: event.target.value }))} /></div>
                           ))}
                         </div>
-                          <p className="text-xs text-muted-foreground">Enter at least one of Registration or Fleet Number. VESA is required for New Install and Additional Unit.</p>
-                          <Button type="submit" disabled={saving || !scheduleForm.fieldAgentId || (!scheduleForm.reg.trim() && !scheduleForm.fleetNum.trim())}><CalendarClock className="mr-2 h-4 w-4" />{saving ? "Scheduling…" : "Create Job Card"}</Button>
+                        <p className="text-xs text-muted-foreground">Enter at least one Registration or Fleet Number. VESA is required for New Install and Additional Unit.</p>
+                        <Button type="submit" disabled={saving || ticketDetail.workflow.softwarePreparationStatus === "pending" || !scheduleForm.fieldAgentId || (!scheduleForm.reg.trim() && !scheduleForm.fleetNum.trim())}><CalendarClock className="mr-2 h-4 w-4" />{saving ? "Scheduling…" : "Create Scheduled Job Card"}</Button>
                       </form>
                     )}
                   </CardContent></Card>
-                  {ticketDetail.workflow.stage === "in_software" && (
-                    <Card><CardHeader><CardTitle className="text-base">Software stage</CardTitle></CardHeader><CardContent>
+                  {canManageSoftware && ["software_verification", "software_verification_pending"].includes(ticketDetail.workflow.stage) && (
+                    <Card><CardHeader><CardTitle className="text-base">Software Stage</CardTitle></CardHeader><CardContent>
                       <form onSubmit={submitSoftwareResult} className="space-y-3">
-                        <div className="space-y-1"><Label>Software result</Label><Select value={softwareResult} onValueChange={(value) => setSoftwareResult(value as "done" | "not_updating")}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="done">Unit added and updating</SelectItem><SelectItem value="not_updating">Not updating / issue reported</SelectItem></SelectContent></Select></div>
-                        {softwareResult === "done" ? (
-                          <>
-                            <div className="space-y-1"><Label>Platform added to *</Label><Select value={softwareForm.platform} onValueChange={(platform) => setSoftwareForm((current) => ({ ...current, platform }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="pilot">Pilot</SelectItem><SelectItem value="cms">CMS</SelectItem><SelectItem value="pilot_cms">Pilot + CMS</SelectItem></SelectContent></Select></div>
-                            <div className="grid gap-3 sm:grid-cols-2">
-                              <div className="space-y-1"><Label>VIN</Label><Input value={softwareForm.vin} onChange={(event) => setSoftwareForm((current) => ({ ...current, vin: event.target.value }))} /></div>
-                              <div className="space-y-1"><Label>Engine Number</Label><Input value={softwareForm.engine} onChange={(event) => setSoftwareForm((current) => ({ ...current, engine: event.target.value }))} /></div>
-                              <div className="space-y-1"><Label>Odometer</Label><Input value={softwareForm.odo} onChange={(event) => setSoftwareForm((current) => ({ ...current, odo: event.target.value }))} /></div>
-                              <div className="space-y-1"><Label>Camera Channels</Label><Input value={softwareForm.cameraChannels} onChange={(event) => setSoftwareForm((current) => ({ ...current, cameraChannels: event.target.value }))} /></div>
-                            </div>
-                          </>
-                        ) : <div className="space-y-1"><Label>Rework reason *</Label><Textarea required value={softwareForm.reason} onChange={(event) => setSoftwareForm((current) => ({ ...current, reason: event.target.value }))} placeholder="e.g. No telemetry — check wiring" /></div>}
+                        <div className="space-y-1"><Label>Verification Outcome</Label><Select value={softwareResult} onValueChange={(value: "verified" | "not_required" | "failed") => setSoftwareResult(value)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="verified">Unit Verified Reporting</SelectItem><SelectItem value="not_required">Live Verification Not Required</SelectItem><SelectItem value="failed">Verification Failed</SelectItem></SelectContent></Select></div>
+                        {softwareResult === "verified" ? (
+                          <div className="space-y-1"><Label>Platform *</Label><Select value={softwareForm.platform} onValueChange={(platform) => setSoftwareForm((current) => ({ ...current, platform }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="pilot">Pilot</SelectItem><SelectItem value="cms">CMS</SelectItem><SelectItem value="pilot_cms">Pilot + CMS</SelectItem></SelectContent></Select></div>
+                        ) : <div className="space-y-1"><Label>{softwareResult === "not_required" ? "Reason *" : "Failure Reason *"}</Label><Textarea required value={softwareForm.reason} onChange={(event) => setSoftwareForm((current) => ({ ...current, reason: event.target.value }))} /></div>}
                         <div className="space-y-1"><Label>Software notes</Label><Textarea value={softwareForm.notes} onChange={(event) => setSoftwareForm((current) => ({ ...current, notes: event.target.value }))} /></div>
-                        <p className="text-xs text-muted-foreground">Confirm the unit and Organisation link in Pilot/CMS before recording Done. Use the platform’s existing sensor template for the Device Type; platform updates are performed outside this app.</p>
-                        <Button type="submit" disabled={saving}>{saving ? "Saving…" : softwareResult === "done" ? "Confirm Software Done" : "Request Rework JC"}</Button>
+                        <p className="text-xs text-muted-foreground">Verify reporting while the Technician is still on site wherever practical. A failed on-site check returns the visit to hardware troubleshooting.</p>
+                        <Button type="submit" disabled={saving || (softwareResult !== "verified" && !softwareForm.reason.trim())}>{saving ? "Saving…" : "Save Verification"}</Button>
+                      </form>
+                      {ticketDetail.workflow.workType === "field_visit" && ticketDetail.workflow.stage === "software_verification" && (
+                        <form onSubmit={submitSoftwareException} className="mt-5 space-y-3 border-t pt-4">
+                          <h3 className="font-medium">Approve Post-Visit Exception</h3>
+                          <p className="text-xs text-muted-foreground">Use only when verification cannot practically be completed before the Technician leaves. The ticket stays open until verification or formal risk acceptance.</p>
+                          {softwareExceptionError && <p className="text-sm text-destructive">{softwareExceptionError}</p>}
+                          <div className="space-y-1"><Label>Exception Reason *</Label><Textarea required value={softwareExceptionForm.reason} onChange={(event) => setSoftwareExceptionForm((current) => ({ ...current, reason: event.target.value }))} /></div>
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <div className="space-y-1"><Label>Verification Owner *</Label><Select value={softwareExceptionForm.ownerUserId} onValueChange={(ownerUserId) => setSoftwareExceptionForm((current) => ({ ...current, ownerUserId }))}><SelectTrigger><SelectValue placeholder="Select an active staff owner" /></SelectTrigger><SelectContent>{softwareExceptionOwners.map((owner) => <SelectItem key={owner.id} value={owner.id}>{[owner.firstName, owner.lastName].filter(Boolean).join(" ") || owner.email || owner.id}</SelectItem>)}</SelectContent></Select></div>
+                            <div className="space-y-1"><Label>Due Date and Time *</Label><Input type="datetime-local" required value={softwareExceptionForm.dueAt} onChange={(event) => setSoftwareExceptionForm((current) => ({ ...current, dueAt: event.target.value }))} /></div>
+                          </div>
+                          <Button type="submit" variant="outline" disabled={saving || !softwareExceptionForm.reason.trim() || !softwareExceptionForm.ownerUserId || !softwareExceptionForm.dueAt}>{saving ? "Saving…" : "Approve Exception"}</Button>
+                        </form>
+                      )}
+                    </CardContent></Card>
+                  )}
+                  {isManager && ticketDetail.workflow.stage === "software_verification_pending" && ticketDetail.workflow.softwareStatus === "post_visit_pending" && (
+                    <Card><CardHeader><CardTitle className="text-base">Manager Risk Acceptance</CardTitle></CardHeader><CardContent>
+                      <form onSubmit={acceptSoftwareRisk} className="space-y-3">
+                        <p className="text-sm text-muted-foreground">Risk acceptance is separate from Software verification. Record the reason before allowing the ticket to continue.</p>
+                        <div className="space-y-1"><Label>Risk Acceptance Reason *</Label><Textarea required value={riskAcceptanceReason} onChange={(event) => setRiskAcceptanceReason(event.target.value)} /></div>
+                        <Button type="submit" variant="destructive" disabled={saving || !riskAcceptanceReason.trim()}>{saving ? "Saving…" : "Accept Documented Risk"}</Button>
                       </form>
                     </CardContent></Card>
                   )}
-                  {ticketDetail.workflow.stage === "ready_to_close" && (
+                  {canManageAccounts && ticketDetail.workflow.stage === "accounts" && (
+                    <Card><CardHeader><CardTitle className="text-base">Accounts / Billing</CardTitle></CardHeader><CardContent>
+                      <form onSubmit={submitAccountsDisposition} className="space-y-3">
+                        <div className="space-y-1"><Label>Disposition</Label><Select value={accountsStatus} onValueChange={setAccountsStatus}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="not_required">Not Required</SelectItem><SelectItem value="cleared">Cleared</SelectItem><SelectItem value="no_charge">No Charge</SelectItem>{isManager && <SelectItem value="waived">Waived (Manager)</SelectItem>}<SelectItem value="pending">Pending</SelectItem></SelectContent></Select></div>
+                        {["no_charge", "waived"].includes(accountsStatus) && <div className="space-y-1"><Label>Reason *</Label><Textarea required value={accountsReason} onChange={(event) => setAccountsReason(event.target.value)} /></div>}
+                        {accountsStatus === "cleared" && <div className="space-y-2">{([
+                          ["stockReconciled", "Stock Reconciled"], ["pricingPresent", "Pricing Present"], ["recurringBillingHandled", "Recurring Billing Handled"], ["invoiceIssuedOrScheduled", "Invoice Issued or Scheduled"],
+                        ] as const).map(([key, label]) => <div key={key} className="flex items-center justify-between gap-2"><Label>{label}</Label><Select value={accountsChecklist[key]} onValueChange={(value: "done" | "not_applicable") => setAccountsChecklist((current) => ({ ...current, [key]: value }))}><SelectTrigger className="w-44"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="done">Done</SelectItem><SelectItem value="not_applicable">Not Applicable</SelectItem></SelectContent></Select></div>)}</div>}
+                        <Button type="submit" disabled={saving || (["no_charge", "waived"].includes(accountsStatus) && !accountsReason.trim())}>{saving ? "Saving…" : "Save Accounts Disposition"}</Button>
+                      </form>
+                    </CardContent></Card>
+                  )}
+                  {isManager && ticketDetail.workflow.stage === "accounts" && (
                     <Card><CardHeader><CardTitle className="text-base">Close Ticket</CardTitle></CardHeader><CardContent>
                       <form onSubmit={closeServiceTicket} className="space-y-3">
                         <div className="space-y-1"><Label>Resolution note *</Label><Textarea required value={resolutionNote} onChange={(event) => setResolutionNote(event.target.value)} /></div>
-                        <p className="text-xs text-muted-foreground">Closure is allowed only after a signed-off solved JC, Software Done, and unit updating confirmation.</p>
+                        <p className="text-xs text-muted-foreground">Closure requires Software verification, client sign-off for field visits, and a final Accounts disposition.</p>
                         <Button type="submit" disabled={saving || !resolutionNote.trim()}>{saving ? "Closing…" : "Close Ticket"}</Button>
                       </form>
                     </CardContent></Card>
                   )}
                 </div>
                 <div className="space-y-4">
-                  <Card><CardHeader><CardTitle className="text-base">Software record</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
+                  <Card><CardHeader><CardTitle className="text-base">Software Record</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
                     <p>Status: <span className="font-medium capitalize">{ticketDetail.workflow.softwareStatus.replaceAll("_", " ")}</span></p>
+                    <p>Pre-Visit Preparation: <span className="font-medium capitalize">{ticketDetail.workflow.softwarePreparationStatus.replaceAll("_", " ")}</span></p>
                     <p>Platform: {ticketDetail.workflow.softwarePlatform?.replace("_", " + ") || "—"}</p>
                     <p>Unit updating: {ticketDetail.workflow.unitUpdating === true ? "Yes" : ticketDetail.workflow.unitUpdating === false ? "No" : "Not confirmed"}</p>
                     {ticketDetail.workflow.softwareUpdatedAt && <p>Updated: {formatDateTime(ticketDetail.workflow.softwareUpdatedAt)}</p>}
                     <p>VIN: {ticketDetail.workflow.softwareVin || "—"} · Engine: {ticketDetail.workflow.softwareEngineNo || "—"}</p>
                     <p>Odometer: {ticketDetail.workflow.softwareOdo || "—"} · Camera channels: {ticketDetail.workflow.softwareCameraChannels || "—"}</p>
                     {ticketDetail.workflow.softwareNotes && <p className="whitespace-pre-wrap text-muted-foreground">{ticketDetail.workflow.softwareNotes}</p>}
+                    {ticketDetail.workflow.softwareExceptionReason && <p>Post-Visit Exception: {ticketDetail.workflow.softwareExceptionReason}{ticketDetail.workflow.softwareExceptionDueAt ? ` · Due ${formatDateTime(ticketDetail.workflow.softwareExceptionDueAt)}` : ""}</p>}
+                    {ticketDetail.workflow.softwareRiskAcceptanceReason && <p>Risk Accepted: {ticketDetail.workflow.softwareRiskAcceptanceReason}</p>}
                   </CardContent></Card>
-                  <Card><CardHeader><CardTitle className="text-base">Ticket stage history</CardTitle></CardHeader><CardContent className="space-y-3">
+                  <Card><CardHeader><CardTitle className="text-base">Accounts Disposition</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
+                    <p>Status: <span className="font-medium capitalize">{ticketDetail.workflow.accountsStatus?.replaceAll("_", " ") || "Not Set"}</span></p>
+                    {ticketDetail.workflow.accountsReason && <p>Reason: {ticketDetail.workflow.accountsReason}</p>}
+                    {Object.entries(ticketDetail.workflow.accountsChecklist ?? {}).map(([key, value]) => (
+                      <p key={key}>{key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}: {value.replaceAll("_", " ")}</p>
+                    ))}
+                  </CardContent></Card>
+                  <Card><CardHeader><CardTitle className="text-base">Ticket Stage History</CardTitle></CardHeader><CardContent className="space-y-3">
                     {ticketDetail.events.map((event) => <div key={event.id} className="border-l-2 pl-3 text-sm"><p>{event.description}</p><p className="text-xs text-muted-foreground">{formatDateTime(event.createdAt)}{event.toStage ? ` · ${stageLabels[event.toStage as Stage] ?? event.toStage}` : ""}</p></div>)}
                   </CardContent></Card>
                 </div>
               </div>
             </>
           )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={reverseConversionOpen} onOpenChange={setReverseConversionOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Reverse Field-Work Conversion</DialogTitle>
+            <DialogDescription>Record why this ticket is returning to the standard ticket queue and choose its department. A scheduled visit will be cancelled and retained in history.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={reverseFieldWorkConversion} className="space-y-4">
+            <div className="space-y-1"><Label>Destination Department</Label><Select value={reverseConversionDepartment} onValueChange={setReverseConversionDepartment}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{[
+              ["technical_support", "Technical Support"],
+              ["software_support", "Software Support"],
+              ["scheduling", "Scheduling"],
+              ["administrators", "Administrators"],
+              ["sales", "Sales"],
+              ["accounts", "Accounts"],
+            ].map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></div>
+            <div className="space-y-1"><Label>Reversal Reason *</Label><Textarea required value={reverseConversionReason} onChange={(event) => setReverseConversionReason(event.target.value)} /></div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setReverseConversionOpen(false)}>Cancel</Button>
+              <Button type="submit" disabled={saving || !reverseConversionReason.trim()}>{saving ? "Saving…" : "Reverse Conversion"}</Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 
@@ -1411,7 +2038,7 @@ export default function ServiceWorkflowPage() {
                     </Button>
                   ) : editJobCardForm ? (
                     <form onSubmit={saveJobCardDetails} className="space-y-4 rounded-md border p-4">
-                      <h3 className="font-semibold">Edit Job Card details</h3>
+                      <h3 className="font-semibold">Edit Job Card Details</h3>
                       <div className="space-y-1">
                         <Label>Ticket template</Label>
                         <Select
@@ -1506,7 +2133,7 @@ export default function ServiceWorkflowPage() {
                           {templatesQuery.isError ? "The linked template could not be loaded." : "Loading fields from the linked ticket template…"}
                         </p>
                       )}
-                      {["awaiting_scheduling", "assigned"].includes(cardDetail.status) ? (
+                      {["awaiting_scheduling", "scheduled"].includes(cardDetail.status) ? (
                         <div className="grid gap-3 sm:grid-cols-2">
                           <div className="space-y-1">
                             <Label>Technician</Label>
@@ -1566,7 +2193,7 @@ export default function ServiceWorkflowPage() {
                 </div>
               )}
               {(cardDetail.ticket?.description || cardTemplateFields.length > 0 || cardDetail.ticket?.templateData?.length) && (
-                <Card><CardHeader><CardTitle className="text-base">Parent ticket request</CardTitle></CardHeader><CardContent className="space-y-3">
+                <Card><CardHeader><CardTitle className="text-base">Parent Ticket Request</CardTitle></CardHeader><CardContent className="space-y-3">
                   {cardDetail.ticket?.description && <p className="whitespace-pre-wrap text-sm">{cardDetail.ticket.description}</p>}
                   {cardTemplate && <p className="text-xs text-muted-foreground">Template: {cardTemplate.name}</p>}
                   {!editJobCardOpen && cardTemplateFields.length ? (
@@ -1586,11 +2213,11 @@ export default function ServiceWorkflowPage() {
               {cardDetail.reworkReason && <p className="rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-sm">Rework requested: {cardDetail.reworkReason}</p>}
               {cardDetail.failureReason && <p className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm">Visit failed: {cardDetail.failureReason}</p>}
 
-              {mode === "technician" && cardDetail.status === "assigned" && <Button type="button" disabled={saving} onClick={() => void startJobCard()}><Wrench className="mr-2 h-4 w-4" />Start Job Card</Button>}
+              {mode === "technician" && cardDetail.status === "scheduled" && <Button type="button" disabled={saving} onClick={() => void startJobCard()}><Wrench className="mr-2 h-4 w-4" />Start Site Visit</Button>}
 
-              {mode === "technician" && cardDetail.status === "in_progress" && (
+              {mode === "technician" && cardDetail.status === "in_hardware" && (
                 <div className="space-y-4 rounded-md border p-4">
-                  <h3 className="font-semibold">Complete site visit</h3>
+                  <h3 className="font-semibold">Complete Site Visit</h3>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="space-y-1"><Label>Hours *</Label><Input type="number" min="0.01" step="0.01" value={jobHours} onChange={(event) => setJobHours(event.target.value)} /></div>
                     <div className="flex items-end gap-2 pb-2"><input id="no-stock-used" type="checkbox" checked={noStockUsed} onChange={(event) => setNoStockUsed(event.target.checked)} /><Label htmlFor="no-stock-used">No stock used</Label></div>
@@ -1623,16 +2250,16 @@ export default function ServiceWorkflowPage() {
                     </div>
                   )}
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" disabled={saving || isUploading || !jobHours || !jobNotes.trim() || (!noStockUsed && usedStock.some((line) => !line.stockItemId || Number(line.quantity) < 1))} onClick={() => void completeJobCard()}>{saving ? "Saving…" : "Complete JC & Get Signature"}</Button>
+                    <Button type="button" disabled={saving || isUploading || !jobHours || !jobNotes.trim() || (!noStockUsed && usedStock.some((line) => !line.stockItemId || Number(line.quantity) < 1))} onClick={() => void completeJobCard()}>{saving ? "Saving…" : "Complete Hardware Work"}</Button>
                     <Button type="button" variant="destructive" disabled={saving || isUploading || !failureReason.trim()} onClick={() => void failJobCard()}>Failed / Client Unavailable</Button>
                   </div>
                   <div className="space-y-1"><Label>Reason if visit cannot be completed</Label><Textarea value={failureReason} onChange={(event) => setFailureReason(event.target.value)} placeholder="Client not on site / refused to sign / no access" /></div>
                 </div>
               )}
 
-              {mode === "technician" && cardDetail.status === "completed" && (
+              {mode === "technician" && cardDetail.status === "hardware_complete" && (
                 <div className="space-y-3 rounded-md border p-4">
-                  <h3 className="font-semibold">Client signature</h3>
+                  <h3 className="font-semibold">Client Signature</h3>
                   <p className="text-sm text-muted-foreground">Ask the client to sign below. The signature image and timestamp will be saved to this Job Card.</p>
                   <canvas
                     ref={signatureCanvas}
@@ -1654,8 +2281,8 @@ export default function ServiceWorkflowPage() {
                 </div>
               )}
 
-              {(cardDetail.status === "completed" || cardDetail.status === "solved") && (
-                <Card><CardHeader><CardTitle className="text-base">Visit completion</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
+              {(cardDetail.status === "hardware_complete" || cardDetail.status === "client_signed_off") && (
+                <Card><CardHeader><CardTitle className="text-base">Visit Completion</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
                   <p>Hours: {cardDetail.hours ?? "—"}</p>
                   <p className="whitespace-pre-wrap">{cardDetail.installNotes || "No install notes."}</p>
                   {cardDetail.usages?.map((usage) => <p key={usage.id}>{usage.quantity} {usage.unit} · {usage.name} {usage.deductedAt ? "· deducted" : ""}</p>)}
@@ -1663,16 +2290,16 @@ export default function ServiceWorkflowPage() {
                 </CardContent></Card>
               )}
 
-              {cardDetail.events?.length ? <Card><CardHeader><CardTitle className="text-base">JC activity</CardTitle></CardHeader><CardContent className="space-y-2">
+              {cardDetail.events?.length ? <Card><CardHeader><CardTitle className="text-base">JC Activity</CardTitle></CardHeader><CardContent className="space-y-2">
                 {cardDetail.events.map((event) => <div key={event.id} className="border-l-2 pl-3 text-sm"><p>{event.description}</p><p className="text-xs text-muted-foreground">{formatDateTime(event.createdAt)}</p></div>)}
               </CardContent></Card> : null}
 
-              {isAdmin && cardDetail.status === "solved" && (
+              {isManager && cardDetail.status === "client_signed_off" && (
                 <div className="space-y-2 rounded-md border border-destructive/30 p-4">
-                  <h3 className="font-semibold">Admin unlock</h3>
-                  <p className="text-sm text-muted-foreground">Unlocking returns this Job Card to Scheduling for reassignment and a new site visit. Existing signatures remain in history.</p>
-                  <Textarea value={unlockReason} onChange={(event) => setUnlockReason(event.target.value)} placeholder="Reason for unlocking" />
-                  <Button type="button" variant="destructive" disabled={saving || !unlockReason.trim()} onClick={() => void unlockJobCard()}>Unlock Job Card</Button>
+                  <h3 className="font-semibold">Request Follow-up Visit</h3>
+                  <p className="text-sm text-muted-foreground">The signed-off visit remains as history. Scheduling will create a separate Job Card for any follow-up.</p>
+                  <Textarea value={unlockReason} onChange={(event) => setUnlockReason(event.target.value)} placeholder="Reason for follow-up" />
+                  <Button type="button" variant="outline" disabled={saving || !unlockReason.trim()} onClick={() => void unlockJobCard()}>Request New Follow-up Visit</Button>
                 </div>
               )}
               <DialogFooter><Button type="button" variant="outline" onClick={closeDetails}>Done</Button></DialogFooter>

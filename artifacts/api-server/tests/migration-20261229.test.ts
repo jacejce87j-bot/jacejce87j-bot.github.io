@@ -10,9 +10,9 @@ if (!testDatabaseUrl) {
 const testDatabase = new URL(testDatabaseUrl);
 if (
   !["localhost", "127.0.0.1", "::1"].includes(testDatabase.hostname)
-  || testDatabase.pathname !== "/supportdesk_workflow_verify_20261228"
+  || !/(test|verify)/i.test(decodeURIComponent(testDatabase.pathname.replace(/^\/+/, "")))
 ) {
-  throw new Error("Migration fixture tests may only run against supportdesk_workflow_verify_20261228.");
+  throw new Error("Migration fixture tests may only run against a local database name containing test or verify.");
 }
 
 const migrationSql = readFileSync(

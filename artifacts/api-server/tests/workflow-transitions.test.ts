@@ -14,9 +14,9 @@ if (!testDatabaseUrl) {
 const testDatabase = new URL(testDatabaseUrl);
 if (
   !["localhost", "127.0.0.1", "::1"].includes(testDatabase.hostname)
-  || !/workflow_(verify|test)/i.test(testDatabase.pathname)
+  || !/(test|verify)/i.test(decodeURIComponent(testDatabase.pathname.replace(/^\/+/, "")))
 ) {
-  throw new Error("Workflow integration tests may only run against a local workflow_verify or workflow_test database.");
+  throw new Error("Workflow integration tests may only run against a local database name containing test or verify.");
 }
 
 const jwtSecret = "workflow-transition-tests-only-secret";

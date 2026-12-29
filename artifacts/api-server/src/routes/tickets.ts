@@ -51,6 +51,7 @@ import { addBusinessMinutes, getDefaultBusinessHoursSchedule } from "../lib/busi
 import { evaluateTicketSla } from "../lib/ticket-sla";
 import { evaluateTicketRules } from "../lib/ticket-rules";
 import { departmentValues, type Department } from "../lib/ticket-job-cards";
+import { isJohannesburgToday } from "../lib/business-date";
 import { z } from "zod";
 
 const router = Router();
@@ -365,6 +366,11 @@ export function serializeTicket(
 
 // ─── LIST TICKETS ─────────────────────────────────────────────────────────────
 async function listTickets(req: Request, res: Response) {
+  const resolvedTodayParam = typeof req.query.resolvedToday === "string" ? req.query.resolvedToday : undefined;
+  if (req.query.resolvedToday !== undefined && resolvedTodayParam !== "true") {
+    return res.status(400).json({ error: "resolvedToday must be true when provided" });
+  }
+  const resolvedToday = resolvedTodayParam === "true";
   const slaBreach = typeof req.query.slaBreach === "string" ? req.query.slaBreach : undefined;
   if (slaBreach && !["firstResponse", "resolution", "assignment"].includes(slaBreach)) {
     return res.status(400).json({ error: "slaBreach must be firstResponse, resolution, or assignment" });
@@ -405,6 +411,7 @@ async function listTickets(req: Request, res: Response) {
     limit: req.query.limit ? Number(req.query.limit) : undefined,
     sortBy: req.query.sortBy as string | undefined,
     sortDir: req.query.sortDir as string | undefined,
+    resolvedToday,
   });
 
   const page = query.page ?? 1;
@@ -413,6 +420,12 @@ async function listTickets(req: Request, res: Response) {
 
   const conditions = [];
   if (query.status) conditions.push(eq(ticketsTable.status, query.status));
+  if (query.resolvedToday) {
+    conditions.push(
+      inArray(ticketsTable.status, ["solved", "closed"]),
+      isJohannesburgToday(ticketsTable.resolvedAt),
+    );
+  }
   if (query.priority) conditions.push(eq(ticketsTable.priority, query.priority));
   if (query.assigneeId) conditions.push(eq(ticketsTable.assigneeId, query.assigneeId));
   if (query.organizationId) conditions.push(eq(ticketsTable.organizationId, query.organizationId));

@@ -30,4 +30,8 @@ page?: number;
 limit?: number;
 sortBy?: ListTicketsSortBy;
 sortDir?: ListTicketsSortDir;
+/**
+ * Return tickets resolved or closed on the current date in the Africa/Johannesburg time zone.
+ */
+resolvedToday?: boolean;
 };

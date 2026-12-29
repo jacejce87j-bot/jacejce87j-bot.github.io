@@ -98,6 +98,11 @@ paths:
           schema:
             type: string
             enum: [asc, desc]
+        - name: resolvedToday
+          in: query
+          description: Return tickets resolved or closed on the current date in the Africa/Johannesburg time zone.
+          schema:
+            type: boolean
       responses:
         "200":
           description: Ticket list

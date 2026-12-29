@@ -12,6 +12,7 @@ import { runAssignmentBreachEscalation } from "../lib/sla-checker";
 import { eq, count, and, or, sql, desc, inArray, notExists } from "drizzle-orm";
 import { GetDashboardActivityQueryParams } from "@workspace/api-zod";
 import { getBusinessMinutesBetween, getDefaultBusinessHoursSchedule } from "../lib/business-hours";
+import { isJohannesburgToday } from "../lib/business-date";
 
 const router = Router();
 const supportTicketOnly = notExists(
@@ -31,7 +32,11 @@ router.get("/stats", async (req, res) => {
       db.select({ cnt: count() }).from(ticketsTable).where(and(supportTicketOnly, eq(ticketsTable.status, "pending"))).then((r) => r[0]),
       db.select({ cnt: count() }).from(ticketsTable).where(and(supportTicketOnly, eq(ticketsTable.priority, "urgent"), eq(ticketsTable.status, "open"))).then((r) => r[0]),
       db.select({ cnt: count() }).from(ticketsTable).where(and(supportTicketOnly, sql`${ticketsTable.assigneeId} IS NULL`, sql`${ticketsTable.status} NOT IN ('solved','closed')`)).then((r) => r[0]),
-      db.select({ cnt: count() }).from(ticketsTable).where(and(supportTicketOnly, sql`${ticketsTable.status} IN ('solved','closed')`, sql`DATE(${ticketsTable.resolvedAt}) = CURRENT_DATE`)).then((r) => r[0]),
+      db.select({ cnt: count() }).from(ticketsTable).where(and(
+        supportTicketOnly,
+        sql`${ticketsTable.status} IN ('solved','closed')`,
+        isJohannesburgToday(ticketsTable.resolvedAt),
+      )).then((r) => r[0]),
       db.select({ cnt: count() }).from(ticketsTable).where(and(supportTicketOnly, sql`${ticketsTable.dueAt} < NOW()`, sql`${ticketsTable.status} NOT IN ('solved','closed')`)).then((r) => r[0]).catch(() => ({ cnt: 0 })),
       db.select({ cnt: count() }).from(ticketsTable).where(and(supportTicketOnly, eq(ticketsTable.satisfaction, "good"))).then((r) => r[0]),
       db.select({ cnt: count() }).from(ticketsTable).where(and(supportTicketOnly, sql`${ticketsTable.satisfaction} IS NOT NULL`)).then((r) => r[0]),

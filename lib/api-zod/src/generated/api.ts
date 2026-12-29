@@ -33,7 +33,8 @@ export const ListTicketsQueryParams = zod.object({
   "page": zod.coerce.number().int().default(listTicketsQueryPageDefault),
   "limit": zod.coerce.number().int().default(listTicketsQueryLimitDefault),
   "sortBy": zod.enum(['createdAt', 'updatedAt', 'priority', 'dueAt', 'scheduledAt']).optional(),
-  "sortDir": zod.enum(['asc', 'desc']).optional()
+  "sortDir": zod.enum(['asc', 'desc']).optional(),
+  "resolvedToday": zod.coerce.boolean().optional().describe('Return tickets resolved or closed on the current date in the Africa\/Johannesburg time zone.')
 })
 
 export const ListTicketsResponse = zod.object({

@@ -13,6 +13,7 @@
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));
+  --color-link: hsl(var(--link));
 
   --color-card: hsl(var(--card));
   --color-card-foreground: hsl(var(--card-foreground));
@@ -103,8 +104,8 @@
   --popover-foreground: 222 47% 11%;
   --popover-border: 214 32% 91%;
   
-  --primary: 221 83% 53%; /* Vivid blue for primary actions */
-  --primary-foreground: 210 40% 98%;
+  --primary: 25 95% 53%;
+  --primary-foreground: 222 47% 11%;
   
   --secondary: 210 40% 96%;
   --secondary-foreground: 222 47% 11%;
@@ -120,16 +121,17 @@
   
   --border: 214 32% 91%;
   --input: 214 32% 91%;
-  --ring: 221 83% 53%;
+  --ring: 25 95% 53%;
+  --link: 217 91% 60%;
   
   --sidebar: 222 47% 11%;
   --sidebar-foreground: 210 40% 98%;
   --sidebar-border: 217 33% 17%;
-  --sidebar-primary: 221 83% 53%;
-  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-primary: 25 95% 53%;
+  --sidebar-primary-foreground: 222 47% 11%;
   --sidebar-accent: 217 33% 17%;
   --sidebar-accent-foreground: 210 40% 98%;
-  --sidebar-ring: 221 83% 53%;
+  --sidebar-ring: 25 95% 53%;
   
   --chart-1: 221 83% 53%;
   --chart-2: 142 71% 45%;
@@ -156,7 +158,7 @@
   --popover-foreground: 210 40% 98%;
   --popover-border: 217 33% 17%;
   
-  --primary: 217 91% 60%;
+  --primary: 25 95% 55%;
   --primary-foreground: 222 47% 11%;
   
   --secondary: 217 33% 17%;
@@ -173,16 +175,17 @@
   
   --border: 217 33% 17%;
   --input: 217 33% 17%;
-  --ring: 212.7 26.8% 83.9%;
+  --ring: 25 95% 55%;
+  --link: 210 100% 70%;
   
   --sidebar: 222 47% 11%;
   --sidebar-foreground: 210 40% 98%;
   --sidebar-border: 217 33% 17%;
-  --sidebar-primary: 217 91% 60%;
-  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-primary: 25 95% 55%;
+  --sidebar-primary-foreground: 222 47% 11%;
   --sidebar-accent: 217 33% 17%;
   --sidebar-accent-foreground: 210 40% 98%;
-  --sidebar-ring: 217 91% 60%;
+  --sidebar-ring: 25 95% 55%;
 }
 
 @layer base {

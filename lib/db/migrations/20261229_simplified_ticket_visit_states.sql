@@ -45,12 +45,18 @@ ALTER TABLE service_job_cards
 UPDATE service_job_cards AS card
 SET hardware_completed_at = COALESCE(
   card.hardware_completed_at,
-  card.completed_at,
-  (
-    SELECT max(signature.signed_at)
-    FROM service_job_card_signatures AS signature
-    WHERE signature.job_card_id = card.id
-  )
+  CASE
+    WHEN card.status = 'hardware_complete'
+      THEN COALESCE(
+        card.completed_at,
+        (SELECT max(signature.signed_at)
+         FROM service_job_card_signatures AS signature
+         WHERE signature.job_card_id = card.id)
+      )
+    WHEN card.status IN ('client_signed_off', 'completed', 'signed_off', 'solved')
+      THEN card.completed_at
+    ELSE NULL
+  END
 )
 WHERE card.status IN ('hardware_complete', 'client_signed_off', 'completed', 'signed_off', 'solved')
   AND card.hardware_completed_at IS NULL;
@@ -212,16 +218,90 @@ stage_mapping AS (
       WHEN latest_card.status = 'visit_failed' THEN 'follow_up_required'
       WHEN latest_card.status = 'scheduled' THEN 'scheduled'
       WHEN latest_card.status = 'completed'
-        AND workflow.stage NOT IN ('accounts', 'ready_to_close', 'closed') THEN 'software_verification'
+        AND workflow.stage = 'accounts'
+        AND NOT (
+          (NOT workflow.software_verification_required
+            AND workflow.software_status = 'not_required')
+          OR workflow.software_status IN ('verified', 'risk_accepted')
+        ) THEN 'accounts'
+      WHEN latest_card.status = 'completed' AND (
+        (NOT workflow.software_verification_required
+          AND workflow.software_status = 'not_required')
+        OR workflow.software_status IN ('verified', 'risk_accepted')
+      ) AND (
+        workflow.accounts_status IN ('not_required', 'cleared', 'no_charge', 'waived')
+        AND (workflow.accounts_status NOT IN ('no_charge', 'waived')
+          OR NULLIF(workflow.accounts_reason, '') IS NOT NULL)
+        AND (workflow.accounts_status <> 'cleared'
+          OR (
+            COALESCE(workflow.accounts_checklist->>'stockReconciled', '') IN ('done', 'not_applicable')
+            AND COALESCE(workflow.accounts_checklist->>'pricingPresent', '') IN ('done', 'not_applicable')
+            AND COALESCE(workflow.accounts_checklist->>'recurringBillingHandled', '') IN ('done', 'not_applicable')
+            AND COALESCE(workflow.accounts_checklist->>'invoiceIssuedOrScheduled', '') IN ('done', 'not_applicable')
+          ))
+      ) THEN 'ready_to_close'
+      WHEN latest_card.status = 'completed' AND (
+        (NOT workflow.software_verification_required
+          AND workflow.software_status = 'not_required')
+        OR workflow.software_status IN ('verified', 'risk_accepted')
+      ) THEN 'accounts'
+      WHEN latest_card.status = 'completed' THEN 'software_verification'
       WHEN workflow.stage IN ('open', 'assigned') THEN 'triage'
       WHEN workflow.stage = 'in_software' THEN 'software_verification'
       WHEN workflow.stage = 'intake' THEN 'triage'
       WHEN workflow.stage = 'in_hardware' THEN 'visit_in_progress'
       WHEN workflow.stage IN ('hardware_complete', 'client_signoff', 'software_verification_pending')
-        THEN 'software_verification'
-      WHEN workflow.stage = 'accounts'
-        AND workflow.accounts_status IS NOT NULL
-        AND workflow.accounts_status <> 'pending' THEN 'ready_to_close'
+        THEN CASE
+          WHEN (
+            (NOT workflow.software_verification_required
+              AND workflow.software_status = 'not_required')
+            OR workflow.software_status IN ('verified', 'risk_accepted')
+          ) THEN 'accounts'
+          ELSE 'software_verification'
+        END
+      WHEN workflow.stage = 'ready_to_close' THEN CASE
+        WHEN (
+          (NOT workflow.software_verification_required
+            AND workflow.software_status = 'not_required')
+          OR workflow.software_status IN ('verified', 'risk_accepted')
+        ) AND (
+          workflow.accounts_status IN ('not_required', 'cleared', 'no_charge', 'waived')
+          AND (workflow.accounts_status NOT IN ('no_charge', 'waived')
+            OR NULLIF(workflow.accounts_reason, '') IS NOT NULL)
+          AND (workflow.accounts_status <> 'cleared'
+            OR (
+              COALESCE(workflow.accounts_checklist->>'stockReconciled', '') IN ('done', 'not_applicable')
+              AND COALESCE(workflow.accounts_checklist->>'pricingPresent', '') IN ('done', 'not_applicable')
+              AND COALESCE(workflow.accounts_checklist->>'recurringBillingHandled', '') IN ('done', 'not_applicable')
+              AND COALESCE(workflow.accounts_checklist->>'invoiceIssuedOrScheduled', '') IN ('done', 'not_applicable')
+            ))
+        ) THEN 'ready_to_close'
+        WHEN (
+          (NOT workflow.software_verification_required
+            AND workflow.software_status = 'not_required')
+          OR workflow.software_status IN ('verified', 'risk_accepted')
+        ) THEN 'accounts'
+        ELSE 'software_verification'
+      END
+      WHEN workflow.stage = 'accounts' THEN CASE
+        WHEN (
+          (NOT workflow.software_verification_required
+            AND workflow.software_status = 'not_required')
+          OR workflow.software_status IN ('verified', 'risk_accepted')
+        ) AND (
+          workflow.accounts_status IN ('not_required', 'cleared', 'no_charge', 'waived')
+          AND (workflow.accounts_status NOT IN ('no_charge', 'waived')
+            OR NULLIF(workflow.accounts_reason, '') IS NOT NULL)
+          AND (workflow.accounts_status <> 'cleared'
+            OR (
+              COALESCE(workflow.accounts_checklist->>'stockReconciled', '') IN ('done', 'not_applicable')
+              AND COALESCE(workflow.accounts_checklist->>'pricingPresent', '') IN ('done', 'not_applicable')
+              AND COALESCE(workflow.accounts_checklist->>'recurringBillingHandled', '') IN ('done', 'not_applicable')
+              AND COALESCE(workflow.accounts_checklist->>'invoiceIssuedOrScheduled', '') IN ('done', 'not_applicable')
+            ))
+        ) THEN 'ready_to_close'
+        ELSE 'accounts'
+      END
       WHEN workflow.stage IN (
         'triage', 'awaiting_scheduling', 'scheduled', 'visit_in_progress',
         'software_verification', 'follow_up_required', 'accounts', 'ready_to_close'

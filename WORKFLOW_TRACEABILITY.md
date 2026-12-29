@@ -53,6 +53,12 @@ Tests 1, 2, 4, and 14 respectively prove visit completion before Software pass, 
 
 API, web, mobile, and API test-source typechecks passed after rebuilding the DB declaration types.
 
+### Migration fixture evidence
+
+The disposable migration fixture test `artifacts/api-server/tests/migration-20261229.test.ts` runs `20261229_simplified_ticket_visit_states.sql` inside a rolled-back transaction on `supportdesk_workflow_verify_20261228`. It covers every legacy Ticket stage and Job Card status, unknown-stage/status rejection, Software-cleared completed visits, pending Software with completed Accounts, invalid Ready to Close gates, scheduled/in-progress follow-up visits, signature-only completion, `hardware_complete` with signature but no completion timestamp, unscheduled cards, and rework-reason-only failures.
+
+The post-simplification mobile visit used a dedicated clone-only technician account and Ticket 396 / JC-248. Expo Web sign-in worked against `127.0.0.1:5004`; the technician saw the scheduled card, started it, completed physical work, and recorded client sign-off. Final clone state was Ticket `software_verification`, Job Card `completed`, with `started`, `hardware_completed`, and `client_signed_off` events plus one signature.
+
 ### Live clone UI QA
 
 The web app was run against `supportdesk_workflow_verify_20261228`; PostgreSQL identity was verified as host `::1`, port `5432`, database `supportdesk_workflow_verify_20261228`. Before adding a temporary UI fixture, the live queue showed **4 tickets**: 3 Awaiting Scheduling, 1 Accounts, and 0 in each other stage. Ticket TKT-164 was in Accounts with JC-001 `completed`; the card retained `hardware_completed_at`, `completed_at`, one signature, and the `scheduled`, `started`, `hardware_completed`, and `client_signed_off` events. Ticket detail showed its Software Record on the Ticket. Job Card detail showed visit completion, signature, and physical visit history, with no Software controls.

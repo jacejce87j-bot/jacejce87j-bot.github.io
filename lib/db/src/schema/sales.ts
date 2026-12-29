@@ -197,6 +197,28 @@ export const salesCrmStockMovementsTable = pgTable(
   ],
 );
 
+export const salesCrmStockPriceHistoryTable = pgTable(
+  "sales_crm_stock_price_history",
+  {
+    id: serial("id").primaryKey(),
+    stockItemId: integer("stock_item_id").notNull().references(() => salesCrmStockItemsTable.id, { onDelete: "restrict" }),
+    previousUnitPriceExclVat: numeric("previous_unit_price_excl_vat", { precision: 12, scale: 2, mode: "number" }),
+    previousPriceStatus: text("previous_price_status").$type<SalesCrmPriceStatus>().notNull(),
+    newUnitPriceExclVat: numeric("new_unit_price_excl_vat", { precision: 12, scale: 2, mode: "number" }),
+    newPriceStatus: text("new_price_status").$type<SalesCrmPriceStatus>().notNull(),
+    reason: text("reason").notNull(),
+    recordedByUserId: varchar("recorded_by_user_id").references(() => usersTable.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("sales_crm_stock_price_history_previous_status_valid", sql`${table.previousPriceStatus} in ('fixed','on_request','not_listed')`),
+    check("sales_crm_stock_price_history_new_status_valid", sql`${table.newPriceStatus} in ('fixed','on_request','not_listed')`),
+    check("sales_crm_stock_price_history_previous_value_valid", sql`(${table.previousPriceStatus} = 'fixed' and ${table.previousUnitPriceExclVat} is not null and ${table.previousUnitPriceExclVat} >= 0) or (${table.previousPriceStatus} <> 'fixed' and ${table.previousUnitPriceExclVat} is null)`),
+    check("sales_crm_stock_price_history_new_value_valid", sql`(${table.newPriceStatus} = 'fixed' and ${table.newUnitPriceExclVat} is not null and ${table.newUnitPriceExclVat} >= 0) or (${table.newPriceStatus} <> 'fixed' and ${table.newUnitPriceExclVat} is null)`),
+    index("sales_crm_stock_price_history_item_created_idx").on(table.stockItemId, table.createdAt),
+  ],
+);
+
 export const salesActivitiesTable = pgTable(
   "sales_activities",
   {

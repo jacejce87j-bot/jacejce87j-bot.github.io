@@ -28,21 +28,156 @@ Apply `lib/db/migrations/20261220_ticket_template_link.sql` after the existing t
 
 ### Unified Workflow Production Release
 
-The unified workflow migration has been applied to local development only. Production has not been migrated or verified. Before a production release, take a restorable database snapshot and verify the prerequisite schema state. Apply the migrations in this order, skipping only those already verified as applied:
+The unified and simplified workflow migrations have been applied to local development and the isolated workflow QA clone only. Production has not been migrated or preflighted. Before a production release, schedule a coordinated maintenance window, take and verify a restorable database snapshot, and run the preflight queries below. Do not proceed if any `UNMAPPED` state is returned or if the production schema is not at the expected prerequisite version.
 
 1. The existing stock and Field Agent prerequisites, `20261217_service_ticket_job_cards.sql`, `20261218_ticket_departments_linked_job_cards.sql`, `20261219_agent_profile_field_agent_link.sql`, and the ticket-template migrations including `20261220_ticket_template_link.sql`.
 2. `20261226_add_sales_accounts_departments.sql` before deploying or enabling Sales and Accounts department options.
 3. `20261227_service_job_card_support_status.sql` if it is not already applied.
 4. `20261228_unified_ticket_visit_workflow.sql`. Apply this after the Service Ticket/Job Card, support-status, and ticket-template migrations. It adds triage, Software preparation/verification, Accounts disposition, conversion audit, and unified visit-status fields; removes the redundant Job Card support-status columns; updates permitted workflow sources; and migrates legacy stages/statuses.
 5. `20261228_unified_workflow_audit_followup.sql` immediately after the unified migration. It idempotently adds history events for legacy unscheduled Job Cards cancelled by the unified migration where no cancellation event exists.
+6. `20261229_simplified_ticket_visit_states.sql` immediately after the audit follow-up. It preserves visit evidence, maps the Ticket request stages and Job Card visit statuses to the simplified vocabularies, backfills missing audit events, and installs the final stage/status constraints. It rejects unsupported source states rather than converting unknown values to `Triage` or `Cancelled`.
 
-Run the unified migration and its audit follow-up transactionally and do not send application traffic during the schema transition.
+Do not skip the department prerequisite or either workflow migration. Run each workflow migration transactionally, in order, and do not send application traffic during the schema transition.
 
-Drain or place the API in maintenance before applying the unified migration. The old API uses legacy Job Card statuses such as `assigned`, `in_progress`, and `completed`; the migration replaces those statuses and constraints. Resume traffic only after the new API is deployed and smoke-tested. Deploy the new web client after the API. The GitHub Pages workflow automatically builds and deploys the web app on pushes to `main`, so hold that push/deploy until the database and API steps have completed.
+#### Legacy-to-simplified mapping
 
-The new mobile app understands the unified visit statuses. Compatibility with already-installed older mobile builds is not guaranteed: those clients use legacy visit statuses. Require technicians to upgrade to the new mobile build before using Job Cards after cutover, or keep the workflow in maintenance until the minimum-version/update process is in place. Do not assume older mobile clients can continue the workflow.
+The final migration first checks that each source value is recognized. Its supported Ticket inputs are `open`, `assigned`, `in_software`, `intake`, `triage`, `awaiting_scheduling`, `scheduled`, `in_hardware`, `hardware_complete`, `software_verification`, `software_verification_pending`, `client_signoff`, `accounts`, `ready_to_close`, `closed`, `visit_in_progress`, and `follow_up_required`. Its supported Job Card inputs include the unified values plus older aliases: `awaiting_scheduling`, `assigned`, `scheduled`, `in_progress`, `in_hardware`, `hardware_complete`, `client_signed_off`, `completed`, `signed_off`, `solved`, `visit_failed`, `follow_up_required`, `failed`, and `cancelled`. Anything else aborts the transaction and must be investigated before retrying.
 
-There is no down migration for `20261228_unified_ticket_visit_workflow.sql`; it changes status data and drops legacy support-status columns. If rollback is necessary, keep the application in maintenance, restore the verified pre-migration database snapshot, then redeploy the matching pre-workflow API and clients. Restoring that snapshot discards writes made after its capture unless they are separately replayed. Do not redeploy the old API against the migrated database.
+Ticket mapping considers the latest Job Card before the prior Ticket stage, except that `closed` remains `closed`. A latest `in_progress`, `visit_failed`, or `scheduled` card sets the Ticket to `visit_in_progress`, `follow_up_required`, or `scheduled`, respectively. A latest `completed` card sets it to `software_verification`, unless the Ticket is already at `accounts` or `ready_to_close`. Otherwise, legacy `open`, `assigned`, and `intake` become `triage`; `in_software`, `hardware_complete`, `client_signoff`, and `software_verification_pending` become `software_verification`; and `in_hardware` becomes `visit_in_progress`. `accounts` becomes `ready_to_close` only when its Accounts disposition is non-null and not `pending`. The canonical `triage`, `awaiting_scheduling`, `scheduled`, `visit_in_progress`, `software_verification`, `follow_up_required`, `ready_to_close`, and `closed` stages remain unchanged. A `scheduled` Ticket with no scheduled Job Card is returned to `awaiting_scheduling`.
+
+| Legacy Job Card value | Final value and conditions |
+|---|---|
+| `awaiting_scheduling`, `assigned`, `scheduled` | `scheduled` only when both `scheduled_at` and `field_agent_id` exist; otherwise `cancelled`, with an idempotent `workflow_migration_cancelled_unscheduled` event. The historical card row and its Technician, template, vehicle, site, and other visit fields are retained. |
+| `in_hardware` | `in_progress`. |
+| `hardware_complete` | `completed` only when a client signature exists; otherwise `in_progress`. |
+| `client_signed_off`, `completed`, `signed_off`, `solved`, `in_progress` | `completed` only when hardware-completion evidence and a signature both exist; otherwise `in_progress`. |
+| `visit_failed`, `follow_up_required`, `failed` | `visit_failed`; the parent Ticket is mapped to `follow_up_required` when this is its latest visit. |
+| `cancelled` | `cancelled`. |
+
+`hardware_completed_at` keeps its current value; if absent for a legacy completion state, it is backfilled from `completed_at`, then the latest signature timestamp. Signature rows are not changed or removed. Missing `hardware_completed` and `client_signed_off` audit events are inserted only when no matching event exists. For a fully evidenced completed visit, `completed_at` is set from the latest signature timestamp, then its prior value, `started_at`, `updated_at`, or `created_at`; incomplete and failed visit states clear `completed_at` because the visit did not complete. Existing `failure_reason` is kept; when empty, a failed/follow-up card takes its reason from `rework_reason`, then a clearly marked legacy fallback. `rework_reason` itself is retained, and `failed_at` keeps its value or falls back to `updated_at`/`created_at`.
+
+#### Production preflight
+
+Run these read-only counts against the production database before the window. The expected-value lists include prior unified states and older aliases; an `UNMAPPED` row is a stop condition. Capture the full output with the maintenance record.
+
+```sql
+WITH expected(state) AS (
+  VALUES
+    ('open'), ('assigned'), ('in_software'), ('intake'), ('triage'),
+    ('awaiting_scheduling'), ('scheduled'), ('in_hardware'),
+    ('hardware_complete'), ('software_verification'),
+    ('software_verification_pending'), ('client_signoff'), ('accounts'),
+    ('ready_to_close'), ('closed'), ('visit_in_progress'), ('follow_up_required')
+)
+SELECT expected.state, count(workflow.ticket_id)::int AS count
+FROM expected
+LEFT JOIN service_ticket_workflows AS workflow ON workflow.stage = expected.state
+GROUP BY expected.state
+UNION ALL
+SELECT 'UNMAPPED: ' || workflow.stage, count(*)::int
+FROM service_ticket_workflows AS workflow
+WHERE workflow.stage NOT IN (
+  'open', 'assigned', 'in_software', 'intake', 'triage', 'awaiting_scheduling',
+  'scheduled', 'in_hardware', 'hardware_complete', 'software_verification',
+  'software_verification_pending', 'client_signoff', 'accounts', 'ready_to_close',
+  'closed', 'visit_in_progress', 'follow_up_required'
+)
+GROUP BY workflow.stage
+ORDER BY 1;
+
+WITH expected(state) AS (
+  VALUES
+    ('awaiting_scheduling'), ('assigned'), ('in_progress'), ('completed'),
+    ('signed_off'), ('solved'), ('failed'), ('scheduled'), ('in_hardware'),
+    ('hardware_complete'), ('client_signed_off'), ('visit_failed'),
+    ('follow_up_required'), ('cancelled')
+)
+SELECT expected.state, count(card.id)::int AS count
+FROM expected
+LEFT JOIN service_job_cards AS card ON card.status = expected.state
+GROUP BY expected.state
+UNION ALL
+SELECT 'UNMAPPED: ' || card.status, count(*)::int
+FROM service_job_cards AS card
+WHERE card.status NOT IN (
+  'awaiting_scheduling', 'assigned', 'in_progress', 'completed', 'signed_off',
+  'solved', 'failed', 'scheduled', 'in_hardware', 'hardware_complete',
+  'client_signed_off', 'visit_failed', 'follow_up_required', 'cancelled'
+)
+GROUP BY card.status
+ORDER BY 1;
+
+SELECT
+  card.id,
+  card.ticket_id,
+  card.card_number,
+  card.status,
+  card.scheduled_at,
+  card.field_agent_id,
+  card.hardware_completed_at,
+  card.completed_at,
+  card.failure_reason,
+  card.rework_reason,
+  (SELECT count(*)::int FROM service_job_card_signatures AS signature
+   WHERE signature.job_card_id = card.id) AS signature_count
+FROM service_job_cards AS card
+WHERE card.status IN (
+  'awaiting_scheduling', 'scheduled', 'hardware_complete', 'client_signed_off',
+  'visit_failed', 'follow_up_required'
+)
+ORDER BY card.ticket_id, card.card_number;
+```
+
+The last query is the preservation review: confirm every unscheduled card to be cancelled has its expected Technician/template/vehicle/site data and that follow-up reasons, completion timestamps, and signatures are accounted for. The migration guard is an additional stop, not a substitute for reviewing the production counts.
+
+#### Post-migration verification
+
+After step 6 and before deployment, capture these results. Expected stage/status values are the nine Ticket stages and five Job Card statuses described above; every unexpected-state count must be zero.
+
+```sql
+SELECT stage, count(*)::int AS count
+FROM service_ticket_workflows
+GROUP BY stage ORDER BY stage;
+
+SELECT status, count(*)::int AS count
+FROM service_job_cards
+GROUP BY status ORDER BY status;
+
+SELECT
+  count(*) FILTER (WHERE status = 'scheduled'
+    AND (scheduled_at IS NULL OR field_agent_id IS NULL))::int AS invalid_scheduled,
+  count(*) FILTER (WHERE status = 'completed'
+    AND (hardware_completed_at IS NULL OR NOT EXISTS (
+      SELECT 1 FROM service_job_card_signatures AS signature
+      WHERE signature.job_card_id = service_job_cards.id
+    )))::int AS completed_missing_evidence,
+  count(*) FILTER (WHERE status = 'visit_failed'
+    AND (failed_at IS NULL OR NULLIF(failure_reason, '') IS NULL))::int AS failed_missing_reason,
+  count(*) FILTER (WHERE status NOT IN (
+    'scheduled', 'in_progress', 'completed', 'visit_failed', 'cancelled'
+  ))::int AS unexpected_status
+FROM service_job_cards;
+
+SELECT count(*)::int AS unexpected_stage
+FROM service_ticket_workflows
+WHERE stage NOT IN (
+  'triage', 'awaiting_scheduling', 'scheduled', 'visit_in_progress',
+  'software_verification', 'follow_up_required', 'accounts', 'ready_to_close', 'closed'
+);
+
+SELECT event_type, count(*)::int AS count
+FROM service_job_card_events
+WHERE event_type IN (
+  'workflow_migration_cancelled_unscheduled', 'hardware_completed', 'client_signed_off'
+)
+GROUP BY event_type ORDER BY event_type;
+```
+
+Reconcile the grouped totals with the captured preflight counts and inspect the event/card detail for migrated failures and cancellations before resuming traffic.
+
+Drain the API and place web/mobile workflow actions in maintenance before step 4. Keep them there through steps 5 and 6. The prior API and mobile builds use older status vocabularies; do not run them against the final simplified schema. Apply the API that understands the new Ticket stages and Job Card statuses first, start it only after all migrations complete, and smoke-test its authenticated queue/detail reads. Deploy the web client after the API. The GitHub Pages workflow automatically builds and deploys the web app on pushes to `main`, so hold that push/deploy until the database and API steps have completed. Require technicians to install the compatible new mobile build before cutover; older installed builds are not guaranteed to work and must be upgraded or blocked from the workflow.
+
+There is no safe down migration for either workflow state migration. Step 6 changes status data, adds hardware-completion evidence, backfills reasons/events, and installs final constraints; step 4 also removes legacy support-status columns. If rollback is necessary, keep the application in maintenance, restore the verified pre-step-4 database snapshot, then redeploy the matching pre-workflow API and clients. Snapshot restore discards writes made after its capture unless separately replayed. Never point an older API/mobile build at the migrated database, and do not attempt an in-place reverse mapping.
 
 ## SalesDesk CRM
 

@@ -583,6 +583,13 @@ export default function AgentHomeScreen() {
   });
 
   const firstName = currentUser?.firstName || currentUser?.email?.split('@')[0] || 'Agent';
+  const configuredApi = new URL(getProductionApiBaseUrl());
+  const apiHost = configuredApi.host;
+  const workspaceLabel = ['localhost', '127.0.0.1', '::1'].includes(configuredApi.hostname)
+    ? 'Local development workspace'
+    : configuredApi.hostname === 'orion-supportdesk-api.onrender.com'
+      ? 'Production workspace'
+      : 'Configured workspace';
   const updateTicket = useUpdateTicket();
   const agents = useMemo(() => agentsQuery.data ?? [], [agentsQuery.data]);
 
@@ -1159,9 +1166,9 @@ export default function AgentHomeScreen() {
             <Feather name="tool" size={18} color={colors.primary} />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={[styles.cardTitle, { color: colors.foreground }]}>Production workspace</Text>
+            <Text style={[styles.cardTitle, { color: colors.foreground }]}>{workspaceLabel}</Text>
             <Text style={[styles.cardText, { color: colors.mutedForeground }]}>
-              Authentication and ticket data are connected to the production API.
+              Authentication and ticket data use the configured API at {apiHost}.
             </Text>
           </View>
           <View style={[styles.statusDot, { backgroundColor: '#2FA36B' }]} />

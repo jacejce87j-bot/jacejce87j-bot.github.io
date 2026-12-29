@@ -79,6 +79,7 @@ export const serviceJobCardsTable = pgTable(
     reworkReason: text("rework_reason"),
     createdByUserId: varchar("created_by_user_id").references(() => usersTable.id, { onDelete: "set null" }),
     startedAt: timestamp("started_at", { withTimezone: true }),
+    hardwareCompletedAt: timestamp("hardware_completed_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     failedAt: timestamp("failed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

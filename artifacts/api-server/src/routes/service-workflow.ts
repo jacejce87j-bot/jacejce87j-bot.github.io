@@ -26,30 +26,26 @@ const router = Router();
 const managerRoles = new Set(["admin", "supervisor"]);
 const serviceTypes = ["new_install", "repair", "removal", "additional_unit", "maintenance", "other"] as const;
 const workflowStages = [
-  "intake",
   "triage",
   "awaiting_scheduling",
   "scheduled",
-  "in_hardware",
-  "hardware_complete",
+  "visit_in_progress",
   "software_verification",
-  "software_verification_pending",
-  "client_signoff",
+  "follow_up_required",
   "accounts",
+  "ready_to_close",
   "closed",
 ] as const;
 const platforms = ["pilot", "cms", "pilot_cms"] as const;
-const activeCardStatuses = ["scheduled", "in_hardware", "hardware_complete"] as const;
 const visitStatuses = [
-  "awaiting_scheduling",
   "scheduled",
-  "in_hardware",
-  "hardware_complete",
-  "client_signed_off",
+  "in_progress",
+  "completed",
   "visit_failed",
-  "follow_up_required",
   "cancelled",
 ] as const;
+type VisitStatus = typeof visitStatuses[number];
+const activeCardStatuses: readonly VisitStatus[] = ["scheduled", "in_progress"];
 const workTypes = ["remote", "software_only", "field_visit"] as const;
 const softwareStatuses = ["not_required", "pending", "verified", "post_visit_pending", "risk_accepted", "failed"] as const;
 const softwarePreparationStatuses = ["not_required", "pending", "prepared"] as const;
@@ -350,9 +346,11 @@ function canOperateWorkflow(req: Request) {
 
 function workflowStagesForOperator(req: Request) {
   if (isManager(req)) return null;
-  if (isDepartmentAgent(req, "scheduling")) return ["triage", "awaiting_scheduling", "scheduled"];
+  if (isDepartmentAgent(req, "scheduling")) {
+    return ["triage", "awaiting_scheduling", "scheduled", "follow_up_required"];
+  }
   if (isDepartmentAgent(req, "software_support")) {
-    return ["awaiting_scheduling", "software_verification", "software_verification_pending"];
+    return ["awaiting_scheduling", "follow_up_required", "software_verification"];
   }
   if (isDepartmentAgent(req, "accounts")) return ["accounts"];
   return [];
@@ -893,7 +891,7 @@ router.get("/", async (req, res) => {
     }).from(serviceJobCardsTable)
       .where(and(
         eq(serviceJobCardsTable.fieldAgentId, fieldAgent.id),
-        inArray(serviceJobCardsTable.status, ["scheduled", "in_hardware", "hardware_complete"]),
+        inArray(serviceJobCardsTable.status, ["scheduled", "in_progress"]),
       ));
     return res.json({ mode: "technician", count: Number(activeCount?.count ?? 0) });
   }
@@ -909,7 +907,7 @@ router.get("/", async (req, res) => {
     .leftJoin(contactsTable, eq(ticketsTable.requesterId, contactsTable.id))
     .where(and(
       eq(serviceJobCardsTable.fieldAgentId, fieldAgent.id),
-      inArray(serviceJobCardsTable.status, ["scheduled", "in_hardware", "hardware_complete"]),
+      inArray(serviceJobCardsTable.status, ["scheduled", "in_progress"]),
     ))
     .orderBy(asc(serviceJobCardsTable.scheduledAt), asc(serviceJobCardsTable.id));
   res.json({
@@ -1018,7 +1016,7 @@ router.post("/:ticketId/triage", async (req, res) => {
     if (!ticket) return { error: "not_found" as const };
     const [existingWorkflow] = await tx.select().from(serviceTicketWorkflowsTable)
       .where(eq(serviceTicketWorkflowsTable.ticketId, ticketId)).for("update");
-    if (existingWorkflow && !["intake", "triage"].includes(existingWorkflow.stage)) {
+    if (existingWorkflow && existingWorkflow.stage !== "triage") {
       return { error: "already_triaged" as const };
     }
 
@@ -1227,7 +1225,8 @@ router.post("/:ticketId/software-preparation", async (req, res) => {
     const [workflow] = await tx.select().from(serviceTicketWorkflowsTable)
       .where(eq(serviceTicketWorkflowsTable.ticketId, ticketId)).for("update");
     if (!workflow) return { error: "not_found" as const };
-    if (workflow.workType !== "field_visit" || workflow.stage !== "awaiting_scheduling") {
+    if (workflow.workType !== "field_visit"
+      || !["awaiting_scheduling", "follow_up_required"].includes(workflow.stage)) {
       return { error: "wrong_stage" as const };
     }
     const now = new Date();
@@ -1249,7 +1248,7 @@ router.post("/:ticketId/software-preparation", async (req, res) => {
   });
   if ("error" in result) {
     if (result.error === "not_found") return res.status(404).json({ error: "Ticket workflow not found." });
-    return res.status(409).json({ error: "Software preparation can only be updated before scheduling." });
+    return res.status(409).json({ error: "Software preparation can only be updated before scheduling a visit." });
   }
   res.json({ ticketId, ...result });
 });
@@ -1313,8 +1312,9 @@ router.post("/:ticketId/job-cards", async (req, res) => {
   const [workflow] = await db.select().from(serviceTicketWorkflowsTable)
     .where(eq(serviceTicketWorkflowsTable.ticketId, ticketId)).limit(1);
   if (!workflow) return res.status(404).json({ error: "Service ticket not found." });
-  if (workflow.workType !== "field_visit" || workflow.stage !== "awaiting_scheduling") {
-    return res.status(409).json({ error: "Only field-work tickets awaiting scheduling can receive a Job Card." });
+  if (workflow.workType !== "field_visit"
+    || !["awaiting_scheduling", "follow_up_required"].includes(workflow.stage)) {
+    return res.status(409).json({ error: "Only field-work Tickets awaiting scheduling or follow-up can receive a Job Card." });
   }
   if (workflow.softwarePreparationStatus === "pending") {
     return res.status(409).json({ error: "Software preparation must be completed or explicitly marked not required before scheduling." });
@@ -1327,7 +1327,7 @@ router.post("/:ticketId/job-cards", async (req, res) => {
   const result = await db.transaction(async (tx) => {
     const [lockedWorkflow] = await tx.select().from(serviceTicketWorkflowsTable)
       .where(eq(serviceTicketWorkflowsTable.ticketId, ticketId)).for("update");
-    if (!lockedWorkflow || lockedWorkflow.stage !== "awaiting_scheduling") {
+    if (!lockedWorkflow || !["awaiting_scheduling", "follow_up_required"].includes(lockedWorkflow.stage)) {
       return { error: "Ticket is not open for another Job Card." as const };
     }
     const [lockedFieldAgent] = await tx.select().from(fieldAgentsTable)
@@ -1381,7 +1381,14 @@ router.post("/:ticketId/job-cards", async (req, res) => {
       } : {}),
       updatedAt: new Date(),
     }).where(eq(serviceTicketWorkflowsTable.ticketId, ticketId));
-    await moveTicketStage(tx, ticketId, "awaiting_scheduling", "scheduled", `Visit scheduled with ${fieldAgent.name}.`, req.user?.id ?? null);
+    await moveTicketStage(
+      tx,
+      ticketId,
+      lockedWorkflow.stage,
+      "scheduled",
+      `${lockedWorkflow.stage === "follow_up_required" ? "Follow-up visit" : "Visit"} scheduled with ${fieldAgent.name}.`,
+      req.user?.id ?? null,
+    );
     await appendJobCardEvent(tx, jobCard.id, "scheduled", null, "scheduled", `Scheduled with ${fieldAgent.name}.`, req.user?.id ?? null);
     return { jobCard };
   });
@@ -1402,7 +1409,7 @@ router.patch("/job-cards/:jobCardId/assign", async (req, res) => {
     const [jobCard] = await tx.select().from(serviceJobCardsTable)
       .where(eq(serviceJobCardsTable.id, jobCardId)).for("update");
     if (!jobCard) return { error: "not_found" as const };
-    if (!["awaiting_scheduling", "scheduled"].includes(jobCard.status)) {
+    if (jobCard.status !== "scheduled") {
       return { error: "Only unstarted Job Cards can be assigned." as const };
     }
     const [workflow] = await tx.select().from(serviceTicketWorkflowsTable)
@@ -1493,7 +1500,7 @@ router.patch("/job-cards/:jobCardId", async (req, res) => {
 
     let assignmentDescription = "";
     if (assignmentChanged) {
-      if (!["awaiting_scheduling", "scheduled"].includes(jobCard.status)) {
+      if (jobCard.status !== "scheduled") {
         return { error: "Technician and schedule can only be changed before the Job Card is started." as const };
       }
       const fieldAgentId = parsed.data.fieldAgentId === undefined ? jobCard.fieldAgentId : parsed.data.fieldAgentId;
@@ -1661,10 +1668,10 @@ router.post("/job-cards/:jobCardId/start", async (req, res) => {
       return { error: "The parent ticket is not in the Scheduled stage." as const };
     }
     const startedAt = new Date();
-    await tx.update(serviceJobCardsTable).set({ status: "in_hardware", startedAt, updatedAt: startedAt })
+    await tx.update(serviceJobCardsTable).set({ status: "in_progress", startedAt, updatedAt: startedAt })
       .where(eq(serviceJobCardsTable.id, jobCardId));
-    await moveTicketStage(tx, jobCard.ticketId, "scheduled", "in_hardware", "Technician started the site visit.", req.user?.id ?? null);
-    await appendJobCardEvent(tx, jobCardId, "started", "scheduled", "in_hardware", "Technician started the site visit.", req.user?.id ?? null);
+    await moveTicketStage(tx, jobCard.ticketId, "scheduled", "visit_in_progress", "Technician started the site visit.", req.user?.id ?? null);
+    await appendJobCardEvent(tx, jobCardId, "started", "scheduled", "in_progress", "Technician started the site visit.", req.user?.id ?? null);
     return { jobCardId };
   });
   if ("error" in result) {
@@ -1693,11 +1700,13 @@ router.post("/job-cards/:jobCardId/complete", async (req, res) => {
     const [fieldAgent] = await tx.select().from(fieldAgentsTable)
       .where(eq(fieldAgentsTable.userId, req.user!.id)).for("update");
     if (!jobCard || !fieldAgent || jobCard.fieldAgentId !== fieldAgent.id) return { error: "not_found" as const };
-    if (jobCard.status !== "in_hardware") return { error: "Only a visit in progress can be completed." as const };
+    if (jobCard.status !== "in_progress" || jobCard.hardwareCompletedAt) {
+      return { error: "Only a visit in progress without prior hardware completion can record this evidence." as const };
+    }
     const [workflow] = await tx.select().from(serviceTicketWorkflowsTable)
       .where(eq(serviceTicketWorkflowsTable.ticketId, jobCard.ticketId)).for("update");
-    if (!workflow || workflow.stage !== "in_hardware") {
-      return { error: "The parent ticket is not in the In Hardware stage." as const };
+    if (!workflow || workflow.stage !== "visit_in_progress") {
+      return { error: "The parent ticket is not in the Visit In Progress stage." as const };
     }
     if (parsed.data.stockUsed.length) {
       await tx.select().from(fieldAgentsTable).where(eq(fieldAgentsTable.id, fieldAgent.id)).for("update");
@@ -1725,18 +1734,23 @@ router.post("/job-cards/:jobCardId/complete", async (req, res) => {
         req.user!.id,
       );
     }
-    const completedAt = new Date();
+    const hardwareCompletedAt = new Date();
     await tx.update(serviceJobCardsTable).set({
-      status: "hardware_complete",
       hours: String(parsed.data.hours),
       installNotes: parsed.data.installNotes,
       photos: parsed.data.photos,
-      completedAt,
-      updatedAt: completedAt,
+      hardwareCompletedAt,
+      updatedAt: hardwareCompletedAt,
     }).where(eq(serviceJobCardsTable.id, jobCardId));
-    const nextStage = workflow.softwareVerificationRequired ? "software_verification" : "client_signoff";
-    await moveTicketStage(tx, jobCard.ticketId, "in_hardware", nextStage, "Technician recorded hardware completion.", req.user?.id ?? null);
-    await appendJobCardEvent(tx, jobCardId, "hardware_completed", "in_hardware", "hardware_complete", "Hardware work completed; Software verification and client sign-off are separate gates.", req.user?.id ?? null);
+    await appendJobCardEvent(
+      tx,
+      jobCardId,
+      "hardware_completed",
+      "in_progress",
+      "in_progress",
+      "Technician recorded hardware completion; client sign-off is still required.",
+      req.user?.id ?? null,
+    );
     return { jobCardId };
   });
   if ("error" in result) {
@@ -1761,10 +1775,14 @@ router.post("/job-cards/:jobCardId/signature", async (req, res) => {
     const [fieldAgent] = await tx.select().from(fieldAgentsTable)
       .where(eq(fieldAgentsTable.userId, req.user!.id)).for("update");
     if (!jobCard || !fieldAgent || jobCard.fieldAgentId !== fieldAgent.id) return { error: "not_found" as const };
-    if (jobCard.status !== "hardware_complete") return { error: "Complete the Job Card before collecting sign-off." as const };
+    if (jobCard.status !== "in_progress" || !jobCard.hardwareCompletedAt) {
+      return { error: "Record hardware completion before collecting client sign-off." as const };
+    }
     const [workflow] = await tx.select().from(serviceTicketWorkflowsTable)
       .where(eq(serviceTicketWorkflowsTable.ticketId, jobCard.ticketId)).for("update");
-    if (!workflow || workflow.stage === "closed") return { error: "The parent ticket is closed." as const };
+    if (!workflow || workflow.stage !== "visit_in_progress") {
+      return { error: "The parent ticket is not awaiting completion of this visit." as const };
+    }
     const now = new Date();
     await tx.insert(serviceJobCardSignaturesTable).values({
       jobCardId,
@@ -1773,16 +1791,28 @@ router.post("/job-cards/:jobCardId/signature", async (req, res) => {
       signedByUserId: req.user!.id,
     });
     await tx.update(serviceJobCardsTable).set({
-      status: "client_signed_off",
+      status: "completed",
+      completedAt: now,
       updatedAt: now,
     })
       .where(eq(serviceJobCardsTable.id, jobCardId));
-    await appendJobCardEvent(tx, jobCardId, "client_signed_off", "hardware_complete", "client_signed_off", "Client sign-off recorded for the completed visit.", req.user?.id ?? null);
-    const softwareComplete = !workflow.softwareVerificationRequired
-      || ["verified", "not_required", "risk_accepted"].includes(workflow.softwareStatus);
-    if (softwareComplete) {
-      await moveTicketStage(tx, jobCard.ticketId, workflow.stage, "accounts", "Client sign-off recorded; Accounts disposition is the remaining closure gate.", req.user?.id ?? null);
-    }
+    await appendJobCardEvent(
+      tx,
+      jobCardId,
+      "client_signed_off",
+      "in_progress",
+      "completed",
+      "Client sign-off recorded; the physical visit is complete.",
+      req.user?.id ?? null,
+    );
+    await moveTicketStage(
+      tx,
+      jobCard.ticketId,
+      "visit_in_progress",
+      "software_verification",
+      "Hardware completion and client sign-off recorded; the visit is complete and the Ticket is ready for Software verification.",
+      req.user?.id ?? null,
+    );
     return { jobCardId };
   });
   if ("error" in result) {
@@ -1805,8 +1835,13 @@ router.post("/job-cards/:jobCardId/fail", async (req, res) => {
     const [fieldAgent] = await tx.select().from(fieldAgentsTable)
       .where(eq(fieldAgentsTable.userId, req.user!.id)).for("update");
     if (!jobCard || !fieldAgent || jobCard.fieldAgentId !== fieldAgent.id) return { error: "not_found" as const };
-    if (!["scheduled", "in_hardware"].includes(jobCard.status)) {
+    if (!["scheduled", "in_progress"].includes(jobCard.status) || jobCard.hardwareCompletedAt) {
       return { error: "Only a scheduled or active visit can be marked failed." as const };
+    }
+    const [workflow] = await tx.select().from(serviceTicketWorkflowsTable)
+      .where(eq(serviceTicketWorkflowsTable.ticketId, jobCard.ticketId)).for("update");
+    if (!workflow || workflow.stage === "closed") {
+      return { error: "The parent Service Ticket is closed or unavailable." as const };
     }
     if (parsed.data.stockUsed.length) {
       await tx.select().from(fieldAgentsTable).where(eq(fieldAgentsTable.id, fieldAgent.id)).for("update");
@@ -1838,20 +1873,23 @@ router.post("/job-cards/:jobCardId/fail", async (req, res) => {
       updatedAt: failedAt,
     }).where(eq(serviceJobCardsTable.id, jobCardId));
     await appendJobCardEvent(tx, jobCardId, "visit_failed", previousStatus, "visit_failed", parsed.data.reason, req.user?.id ?? null);
-    const [workflow] = await tx.select().from(serviceTicketWorkflowsTable)
-      .where(eq(serviceTicketWorkflowsTable.ticketId, jobCard.ticketId)).for("update");
-    if (workflow && workflow.stage !== "closed") {
-      await moveTicketStage(tx, jobCard.ticketId, workflow.stage, "awaiting_scheduling", "Visit failed; a new visit must be scheduled on a new Job Card.", req.user?.id ?? null);
-      await appendTicketEvent(
-        tx,
-        jobCard.ticketId,
-        "visit_failed",
-        workflow.stage,
-        "awaiting_scheduling",
-        `Visit failed: ${parsed.data.reason}`,
-        req.user?.id ?? null,
-      );
-    }
+    await moveTicketStage(
+      tx,
+      jobCard.ticketId,
+      workflow.stage,
+      "follow_up_required",
+      "Visit failed; a new visit must be scheduled on a new Job Card.",
+      req.user?.id ?? null,
+    );
+    await appendTicketEvent(
+      tx,
+      jobCard.ticketId,
+      "visit_failed",
+      workflow.stage,
+      "follow_up_required",
+      `Visit failed: ${parsed.data.reason}`,
+      req.user?.id ?? null,
+    );
     return { jobCardId };
   });
   if ("error" in result) {
@@ -1874,7 +1912,7 @@ router.post("/:ticketId/software", async (req, res) => {
     const [workflow] = await tx.select().from(serviceTicketWorkflowsTable)
       .where(eq(serviceTicketWorkflowsTable.ticketId, ticketId)).for("update");
     if (!workflow) return { error: "not_found" as const };
-    if (!["software_verification", "software_verification_pending"].includes(workflow.stage)) {
+    if (workflow.stage !== "software_verification") {
       return { error: "Ticket is not waiting for Software verification." as const };
     }
     const cards = await tx.select().from(serviceJobCardsTable)
@@ -1884,9 +1922,8 @@ router.post("/:ticketId/software", async (req, res) => {
     const now = new Date();
 
     if (parsed.data.action === "verified") {
-      if (workflow.workType === "field_visit"
-        && (!latestCard || !["hardware_complete", "client_signed_off"].includes(latestCard.status))) {
-        return { error: "Hardware work must be recorded before Software can verify it." as const };
+      if (workflow.workType === "field_visit" && latestCard?.status !== "completed") {
+        return { error: "The physical visit must be completed and signed off before Software can verify it." as const };
       }
       await tx.update(serviceTicketWorkflowsTable).set({
         softwareStatus: "verified",
@@ -1900,10 +1937,7 @@ router.post("/:ticketId/software", async (req, res) => {
         softwareNotes: parsed.data.notes?.trim() || null,
         updatedAt: now,
       }).where(eq(serviceTicketWorkflowsTable.ticketId, ticketId));
-      const signedOff = cards.some((card) => card.status === "client_signed_off");
-      const nextStage = workflow.workType === "field_visit"
-        ? signedOff ? "accounts" : "client_signoff"
-        : "accounts";
+      const nextStage = "accounts";
       await moveTicketStage(tx, ticketId, workflow.stage, nextStage, "Software confirmed the unit is reporting correctly.", req.user?.id ?? null);
       await appendTicketEvent(tx, ticketId, "software_verified", workflow.stage, nextStage, `Platform: ${parsed.data.platform}.`, req.user?.id ?? null);
       return { ticketId, stage: nextStage, softwareStatus: "verified" };
@@ -1921,86 +1955,37 @@ router.post("/:ticketId/software", async (req, res) => {
         softwareNotes: parsed.data.notes?.trim() || null,
         updatedAt: now,
       }).where(eq(serviceTicketWorkflowsTable.ticketId, ticketId));
-      const signedOff = cards.some((card) => card.status === "client_signed_off");
-      const nextStage = workflow.workType === "field_visit" && !signedOff ? "client_signoff" : "accounts";
+      if (workflow.workType === "field_visit" && latestCard?.status !== "completed") {
+        return { error: "The physical visit must be completed and signed off before Software can record this outcome." as const };
+      }
+      const nextStage = "accounts";
       await moveTicketStage(tx, ticketId, workflow.stage, nextStage, "Software recorded that live verification is not required.", req.user?.id ?? null);
       await appendTicketEvent(tx, ticketId, "software_verification_not_required", workflow.stage, nextStage, parsed.data.reason, req.user?.id ?? null);
       return { ticketId, stage: nextStage, softwareStatus: "not_required" };
     }
 
-    if (workflow.workType === "field_visit" && latestCard?.status === "hardware_complete") {
-      await tx.update(serviceJobCardsTable).set({
-        status: "in_hardware",
-        completedAt: null,
-        updatedAt: now,
-      }).where(eq(serviceJobCardsTable.id, latestCard.id));
-      await appendJobCardEvent(
-        tx,
-        latestCard.id,
-        "software_failed_on_site",
-        "hardware_complete",
-        "in_hardware",
-        parsed.data.reason,
-        req.user?.id ?? null,
-      );
-      await moveTicketStage(tx, ticketId, workflow.stage, "in_hardware", "Software could not verify reporting; Technician returned to hardware troubleshooting on site.", req.user?.id ?? null);
-      await tx.update(serviceTicketWorkflowsTable).set({
-        softwareStatus: "failed",
-        softwareUpdatedAt: now,
-        softwareVerifiedByUserId: req.user?.id ?? null,
-        unitUpdating: false,
-        softwareNotes: parsed.data.notes?.trim() || parsed.data.reason,
-        accountsStatus: "pending",
-        accountsReason: null,
-        accountsChecklist: {},
-        accountsUpdatedByUserId: req.user?.id ?? null,
-        updatedAt: now,
-      }).where(eq(serviceTicketWorkflowsTable.ticketId, ticketId));
-      await appendTicketEvent(tx, ticketId, "software_verification_failed_on_site", workflow.stage, "in_hardware", parsed.data.reason, req.user?.id ?? null);
-      return { ticketId, stage: "in_hardware", softwareStatus: "failed" };
+    if (workflow.workType === "field_visit" && latestCard?.status !== "completed") {
+      return { error: "The physical visit must be completed and signed off before Software can record this outcome." as const };
     }
-    if (workflow.workType === "field_visit" && latestCard?.status === "client_signed_off") {
-      await appendJobCardEvent(
-        tx,
-        latestCard.id,
-        "follow_up_required",
-        "client_signed_off",
-        "client_signed_off",
-        `Software verification failed after the visit: ${parsed.data.reason}`,
-        req.user?.id ?? null,
-      );
-      await tx.update(serviceTicketWorkflowsTable).set({
-        softwareStatus: "failed",
-        softwareUpdatedAt: now,
-        softwareVerifiedByUserId: req.user?.id ?? null,
-        unitUpdating: false,
-        softwareNotes: parsed.data.notes?.trim() || parsed.data.reason,
-        accountsStatus: "pending",
-        accountsReason: null,
-        accountsChecklist: {},
-        accountsUpdatedByUserId: req.user?.id ?? null,
-        updatedAt: now,
-      }).where(eq(serviceTicketWorkflowsTable.ticketId, ticketId));
-      await moveTicketStage(
-        tx,
-        ticketId,
-        workflow.stage,
-        "awaiting_scheduling",
-        "Software verification failed after the signed-off visit; a new follow-up Job Card is required.",
-        req.user?.id ?? null,
-      );
-      await appendTicketEvent(
-        tx,
-        ticketId,
-        "software_follow_up_required",
-        workflow.stage,
-        "awaiting_scheduling",
-        parsed.data.reason,
-        req.user?.id ?? null,
-      );
-      return { ticketId, stage: "awaiting_scheduling", softwareStatus: "failed" };
-    }
-    return { error: "Software failure must be handled while the Technician is on site or by scheduling a follow-up visit." as const };
+    await tx.update(serviceTicketWorkflowsTable).set({
+      softwareStatus: "failed",
+      softwareVerificationRequired: true,
+      softwareUpdatedAt: now,
+      softwareVerifiedByUserId: req.user?.id ?? null,
+      unitUpdating: false,
+      softwareNotes: parsed.data.notes?.trim() || parsed.data.reason,
+      updatedAt: now,
+    }).where(eq(serviceTicketWorkflowsTable.ticketId, ticketId));
+    await appendTicketEvent(
+      tx,
+      ticketId,
+      "software_verification_failed",
+      workflow.stage,
+      workflow.stage,
+      parsed.data.reason,
+      req.user?.id ?? null,
+    );
+    return { ticketId, stage: workflow.stage, softwareStatus: "failed" };
   });
   if ("error" in result) {
     if (result.error === "not_found") return res.status(404).json({ error: "Service ticket not found." });
@@ -2038,17 +2023,16 @@ router.post("/:ticketId/software-exception", async (req, res) => {
       softwareExceptionApprovedAt: now,
       updatedAt: now,
     }).where(eq(serviceTicketWorkflowsTable.ticketId, ticketId));
-    await moveTicketStage(tx, ticketId, "software_verification", "software_verification_pending", "Post-visit Software verification exception approved.", req.user?.id ?? null);
     await appendTicketEvent(
       tx,
       ticketId,
       "software_exception_approved",
       "software_verification",
-      "software_verification_pending",
+      "software_verification",
       `Reason: ${parsed.data.reason}. Owner: ${parsed.data.ownerUserId}. Due: ${parsed.data.dueAt}.`,
       req.user?.id ?? null,
     );
-    return { ticketId, stage: "software_verification_pending" };
+    return { ticketId, stage: "software_verification" };
   });
   if ("error" in result) {
     if (result.error === "not_found") return res.status(404).json({ error: "Service ticket not found." });
@@ -2068,7 +2052,7 @@ router.post("/:ticketId/software-risk-acceptance", async (req, res) => {
     const [workflow] = await tx.select().from(serviceTicketWorkflowsTable)
       .where(eq(serviceTicketWorkflowsTable.ticketId, ticketId)).for("update");
     if (!workflow) return { error: "not_found" as const };
-    if (workflow.stage !== "software_verification_pending" || workflow.softwareStatus !== "post_visit_pending") {
+    if (workflow.stage !== "software_verification" || workflow.softwareStatus !== "post_visit_pending") {
       return { error: "Only an approved post-visit verification can be risk-accepted." as const };
     }
     const now = new Date();
@@ -2079,10 +2063,7 @@ router.post("/:ticketId/software-risk-acceptance", async (req, res) => {
       softwareRiskAcceptedAt: now,
       updatedAt: now,
     }).where(eq(serviceTicketWorkflowsTable.ticketId, ticketId));
-    const cards = await tx.select().from(serviceJobCardsTable)
-      .where(eq(serviceJobCardsTable.ticketId, ticketId));
-    const signedOff = cards.some((card) => card.status === "client_signed_off");
-    const nextStage = signedOff ? "accounts" : "client_signoff";
+    const nextStage = "accounts";
     await moveTicketStage(tx, ticketId, workflow.stage, nextStage, "Manager accepted the documented Software verification risk.", req.user?.id ?? null);
     await appendTicketEvent(tx, ticketId, "software_risk_accepted", workflow.stage, nextStage, parsed.data.reason, req.user?.id ?? null);
     return { ticketId, stage: nextStage };
@@ -2132,6 +2113,16 @@ router.post("/:ticketId/accounts", async (req, res) => {
       `Accounts marked ${parsed.data.status}.${parsed.data.reason?.trim() ? ` ${parsed.data.reason.trim()}` : ""}`,
       req.user?.id ?? null,
     );
+    if (parsed.data.status !== "pending") {
+      await moveTicketStage(
+        tx,
+        ticketId,
+        "accounts",
+        "ready_to_close",
+        "Accounts disposition recorded; the Ticket is ready for final closure.",
+        req.user?.id ?? null,
+      );
+    }
     return { ticketId, status: parsed.data.status };
   });
   if ("error" in result) {
@@ -2152,7 +2143,7 @@ router.post("/:ticketId/close", async (req, res) => {
     const [workflow] = await tx.select().from(serviceTicketWorkflowsTable)
       .where(eq(serviceTicketWorkflowsTable.ticketId, ticketId)).for("update");
     if (!workflow) return { error: "not_found" as const };
-    if (workflow.stage !== "accounts") {
+    if (workflow.stage !== "ready_to_close") {
       return { error: "Complete the work and required verification gates before closure." as const };
     }
     if (workflow.softwareVerificationRequired
@@ -2160,12 +2151,12 @@ router.post("/:ticketId/close", async (req, res) => {
       return { error: "Software verification must pass or receive formal manager risk acceptance before closure." as const };
     }
     if (workflow.softwareStatus === "post_visit_pending") {
-      return { error: "Software Verification Pending tickets cannot close." as const };
+      return { error: "Tickets cannot close while a Software exception is pending." as const };
     }
     const cards = await tx.select().from(serviceJobCardsTable)
       .where(eq(serviceJobCardsTable.ticketId, ticketId));
-    if (workflow.workType === "field_visit" && !cards.some((card) => card.status === "client_signed_off")) {
-      return { error: "Client sign-off is required before field-work closure." as const };
+    if (workflow.workType === "field_visit" && !cards.some((card) => card.status === "completed")) {
+      return { error: "A completed, signed-off visit is required before field-work closure." as const };
     }
     if (cards.some((card) => (activeCardStatuses as readonly string[]).includes(card.status))) {
       return { error: "All active Job Cards must be resolved before closing the Ticket." as const };
@@ -2208,15 +2199,15 @@ router.post("/job-cards/:jobCardId/unlock", async (req, res) => {
     const [jobCard] = await tx.select().from(serviceJobCardsTable)
       .where(eq(serviceJobCardsTable.id, jobCardId)).for("update");
     if (!jobCard) return { error: "not_found" as const };
-    if (jobCard.status !== "client_signed_off") return { error: "Only a signed-off visit can be marked for follow-up." as const };
+    if (jobCard.status !== "completed") return { error: "Only a completed visit can be marked for physical follow-up." as const };
     const [workflow] = await tx.select().from(serviceTicketWorkflowsTable)
       .where(eq(serviceTicketWorkflowsTable.ticketId, jobCard.ticketId)).for("update");
     if (!workflow) return { error: "not_found" as const };
     if (workflow.workType !== "field_visit" || workflow.stage === "closed") {
       return { error: "A follow-up visit can only be requested for an open field-work ticket." as const };
     }
-    await appendJobCardEvent(tx, jobCardId, "follow_up_required", "client_signed_off", "client_signed_off", parsed.data.reason, req.user?.id ?? null);
-    await moveTicketStage(tx, jobCard.ticketId, workflow.stage, "awaiting_scheduling", `A new follow-up visit is required: ${parsed.data.reason}`, req.user?.id ?? null);
+    await appendJobCardEvent(tx, jobCardId, "follow_up_required", "completed", "completed", parsed.data.reason, req.user?.id ?? null);
+    await moveTicketStage(tx, jobCard.ticketId, workflow.stage, "follow_up_required", `A new follow-up visit is required: ${parsed.data.reason}`, req.user?.id ?? null);
     await tx.update(serviceTicketWorkflowsTable).set({
       softwareStatus: workflow.softwareVerificationRequired ? "pending" : "not_required",
       softwarePlatform: null,
@@ -2244,7 +2235,7 @@ router.post("/job-cards/:jobCardId/unlock", async (req, res) => {
       jobCard.ticketId,
       "follow_up_required",
       workflow.stage,
-      "awaiting_scheduling",
+      "follow_up_required",
       `A new Job Card is required. Reason: ${parsed.data.reason}`,
       req.user?.id ?? null,
     );

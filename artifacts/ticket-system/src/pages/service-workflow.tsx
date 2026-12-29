@@ -27,16 +27,14 @@ import { formatDateTime, formatRelativeTime, getInitials } from "@/lib/utils";
 import { ArrowUpDown, CalendarClock, ClipboardList, Loader2, Plus, RefreshCw, Search, Wrench } from "lucide-react";
 
 type Stage =
-  | "intake"
   | "triage"
   | "awaiting_scheduling"
   | "scheduled"
-  | "in_hardware"
-  | "hardware_complete"
+  | "visit_in_progress"
   | "software_verification"
-  | "software_verification_pending"
-  | "client_signoff"
+  | "follow_up_required"
   | "accounts"
+  | "ready_to_close"
   | "closed";
 type Technician = { id: number; name: string; userId: string | null };
 type StockLine = { id: number; stockItemId: number; name: string; unit: string; quantity: number; deductedAt: string | null };
@@ -65,6 +63,7 @@ type JobCard = {
   status: string;
   createdAt?: string;
   updatedAt?: string;
+  hardwareCompletedAt: string | null;
   fieldAgentId: number | null;
   scheduledAt: string | null;
   fleetNum: string | null;
@@ -237,16 +236,14 @@ function isRequiredTemplateField(field: TicketTemplateField) {
 }
 
 const stageLabels: Record<Stage, string> = {
-  intake: "Intake",
   triage: "Triage",
   awaiting_scheduling: "Awaiting Scheduling",
   scheduled: "Scheduled",
-  in_hardware: "In Hardware",
-  hardware_complete: "Hardware Complete",
+  visit_in_progress: "Visit In Progress",
   software_verification: "Software Verification",
-  software_verification_pending: "Software Verification Pending",
-  client_signoff: "Client Sign-Off",
+  follow_up_required: "Follow-Up Required",
   accounts: "Accounts",
+  ready_to_close: "Ready to Close",
   closed: "Closed",
 };
 
@@ -255,14 +252,15 @@ const stageOptions = Object.entries(stageLabels) as Array<[Stage, string]>;
 function serviceStatusClass(status: string) {
   switch (status) {
     case "closed":
-    case "client_signed_off":
+    case "completed":
+    case "ready_to_close":
       return "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200";
     case "scheduled":
-    case "in_hardware":
+    case "in_progress":
+    case "visit_in_progress":
       return "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200";
     case "pending":
     case "awaiting_scheduling":
-    case "software_verification_pending":
     case "follow_up_required":
       return "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200";
     case "failed":
@@ -536,7 +534,6 @@ export default function ServiceWorkflowPage() {
     colour: "",
     vesa: "",
   });
-  const [assignmentForms, setAssignmentForms] = useState<Record<number, { fieldAgentId: string; scheduledAt: string }>>({});
   const [softwareResult, setSoftwareResult] = useState<"verified" | "not_required" | "failed">("verified");
   const [triageForm, setTriageForm] = useState({
     workType: "field_visit" as "remote" | "software_only" | "field_visit",
@@ -1060,25 +1057,6 @@ export default function ServiceWorkflowPage() {
     }
   };
 
-  const assignJobCard = async (jobCardId: number) => {
-    const form = assignmentForms[jobCardId];
-    if (!form) return;
-    setSaving(true);
-    setError("");
-    try {
-      await apiRequest(`/api/service-workflow/job-cards/${jobCardId}/assign`, "PATCH", {
-        fieldAgentId: Number(form.fieldAgentId),
-        scheduledAt: new Date(form.scheduledAt).toISOString(),
-      });
-      if (ticketDetail) await refreshAfterAction(ticketDetail.ticket.id);
-      setNotice("Rework Job Card assigned to Scheduling.");
-    } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Unable to assign the Job Card.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const saveJobCardDetails = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!cardDetail || !editJobCardForm) return;
@@ -1119,7 +1097,7 @@ export default function ServiceWorkflowPage() {
     setSaving(true);
     setError("");
     try {
-      const editableAssignment = ["awaiting_scheduling", "scheduled"].includes(cardDetail.status);
+      const editableAssignment = cardDetail.status === "scheduled";
       await apiRequest(`/api/service-workflow/job-cards/${cardDetail.id}`, "PATCH", {
         ...(editableAssignment ? {
           fieldAgentId: editJobCardForm.fieldAgentId ? Number(editJobCardForm.fieldAgentId) : null,
@@ -1301,7 +1279,7 @@ export default function ServiceWorkflowPage() {
         noStockUsed,
         photos: jobPhotos,
       });
-      setNotice("Hardware work completed. Software verification and client sign-off are tracked separately.");
+      setNotice("Hardware completion recorded. Capture client sign-off to complete the visit; Software then works on the Ticket.");
       await refreshAfterAction(undefined, cardDetail.id);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Unable to complete the Job Card.");
@@ -1322,7 +1300,7 @@ export default function ServiceWorkflowPage() {
         stockUsed: getStockPayload(),
         photos: jobPhotos,
       });
-      setNotice("Visit marked failed and returned to Scheduling. A new Job Card is required for the revisit.");
+      setNotice("Visit marked failed. The Ticket requires follow-up scheduling and a new Job Card.");
       setCardDetail(null);
       await loadQueue();
     } catch (saveError) {
@@ -1394,7 +1372,7 @@ export default function ServiceWorkflowPage() {
     setError("");
     try {
       await apiRequest(`/api/service-workflow/job-cards/${cardDetail.id}/unlock`, "POST", { reason: unlockReason });
-      setNotice("A new follow-up visit is required. The signed-off visit remains in history.");
+      setNotice("A new physical follow-up visit is required. The completed Job Card remains in history.");
       await refreshAfterAction(ticketDetail?.ticket.id, cardDetail.id);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Unable to unlock the Job Card.");
@@ -1472,7 +1450,7 @@ export default function ServiceWorkflowPage() {
               {mode === "technician" ? `Your Job Card Queue${technicianName ? ` · ${technicianName}` : ""}` : "Schedule Job Cards, manage software, and close completed service tickets."}
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" onClick={() => void loadQueue()} disabled={loading}>
               {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
               Refresh
@@ -1811,7 +1789,7 @@ export default function ServiceWorkflowPage() {
                       <div key={card.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3">
                         <div>
                           <p className="font-medium">JC-{String(card.cardNumber).padStart(3, "0")} · <span className="capitalize">{card.status.replaceAll("_", " ")}</span></p>
-                          <p className="text-xs text-muted-foreground">{card.fieldAgent?.name || (card.status === "awaiting_scheduling" ? "Awaiting Scheduling" : "Unassigned")} {card.scheduledAt ? `· ${formatDateTime(card.scheduledAt)}` : ""}</p>
+                          <p className="text-xs text-muted-foreground">{card.fieldAgent?.name || "Unassigned"} {card.scheduledAt ? `· ${formatDateTime(card.scheduledAt)}` : ""}</p>
                           {card.failureReason && <p className="mt-1 text-xs text-destructive">{card.failureReason}</p>}
                           {card.reworkReason && <p className="mt-1 text-xs text-amber-700">Rework: {card.reworkReason}</p>}
                         </div>
@@ -1821,20 +1799,10 @@ export default function ServiceWorkflowPage() {
                             Edit details
                           </Button>
                         )}
-                        {card.status === "awaiting_scheduling" && (
-                          <div className="grid w-full gap-2 border-t pt-3 sm:grid-cols-[1fr_1fr_auto]">
-                            <Select value={assignmentForms[card.id]?.fieldAgentId ?? ""} onValueChange={(fieldAgentId) => setAssignmentForms((current) => ({ ...current, [card.id]: { fieldAgentId, scheduledAt: current[card.id]?.scheduledAt ?? localDateTimeValue() } }))}>
-                              <SelectTrigger><SelectValue placeholder="Assign Technician" /></SelectTrigger>
-                              <SelectContent>{technicians.map((technician) => <SelectItem key={technician.id} value={String(technician.id)}>{technician.name}</SelectItem>)}</SelectContent>
-                            </Select>
-                            <Input type="datetime-local" value={assignmentForms[card.id]?.scheduledAt ?? localDateTimeValue()} onChange={(event) => setAssignmentForms((current) => ({ ...current, [card.id]: { fieldAgentId: current[card.id]?.fieldAgentId ?? "", scheduledAt: event.target.value } }))} />
-                            <Button type="button" disabled={saving || !assignmentForms[card.id]?.fieldAgentId} onClick={() => void assignJobCard(card.id)}>Assign</Button>
-                          </div>
-                        )}
                       </div>
                     ))}
                     {!ticketDetail.jobCards.length && <p className="text-sm text-muted-foreground">No visit has been scheduled. The Ticket can remain open until all Job Card details are available.</p>}
-                    {canTriage && ["intake", "triage"].includes(ticketDetail.workflow.stage) && (
+                    {canTriage && ticketDetail.workflow.stage === "triage" && (
                       <form onSubmit={submitTriage} className="space-y-3 rounded-md border bg-muted/20 p-4">
                         <h3 className="font-medium">Triage Decision</h3>
                         <div className="space-y-1"><Label>Work Required</Label><Select value={triageForm.workType} onValueChange={(workType: "remote" | "software_only" | "field_visit") => setTriageForm((current) => ({ ...current, workType }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="remote">Remote Support</SelectItem><SelectItem value="software_only">Software Work Only</SelectItem><SelectItem value="field_visit">Field Visit</SelectItem></SelectContent></Select></div>
@@ -1867,7 +1835,7 @@ export default function ServiceWorkflowPage() {
                         </Button>
                       </form>
                     )}
-                    {canManageSoftware && ticketDetail.workflow.stage === "awaiting_scheduling" && (
+                    {canManageSoftware && ["awaiting_scheduling", "follow_up_required"].includes(ticketDetail.workflow.stage) && (
                       <form onSubmit={submitSoftwarePreparation} className="space-y-3 rounded-md border bg-muted/20 p-4">
                         <h3 className="font-medium">Pre-Visit Software Preparation</h3>
                         <div className="space-y-1"><Label>Preparation Outcome</Label><Select value={preparationStatus} onValueChange={(status: "prepared" | "not_required") => setPreparationStatus(status)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="prepared">Prepared</SelectItem><SelectItem value="not_required">Not Required</SelectItem></SelectContent></Select></div>
@@ -1875,9 +1843,9 @@ export default function ServiceWorkflowPage() {
                         <Button type="submit" disabled={saving || (preparationStatus === "not_required" && !preparationNotes.trim())}>{saving ? "Saving…" : "Save Preparation"}</Button>
                       </form>
                     )}
-                    {canTriage && ticketDetail.workflow.stage === "awaiting_scheduling" && ticketDetail.workflow.workType === "field_visit" && (
+                    {canTriage && ["awaiting_scheduling", "follow_up_required"].includes(ticketDetail.workflow.stage) && ticketDetail.workflow.workType === "field_visit" && (
                       <form onSubmit={scheduleJobCard} className="space-y-3 rounded-md border bg-muted/20 p-4">
-                        <h3 className="font-medium">Schedule Field Visit</h3>
+                        <h3 className="font-medium">{ticketDetail.workflow.stage === "follow_up_required" ? "Schedule Follow-Up Visit" : "Schedule Field Visit"}</h3>
                         {ticketDetail.workflow.softwarePreparationStatus === "pending" && <p className="text-sm text-amber-700">Software preparation must be completed or explicitly marked not required before scheduling.</p>}
                         <div className="grid gap-3 sm:grid-cols-2">
                           <div className="space-y-1"><Label>Technician *</Label><Select value={scheduleForm.fieldAgentId} onValueChange={(fieldAgentId) => setScheduleForm((current) => ({ ...current, fieldAgentId }))}><SelectTrigger><SelectValue placeholder="Select linked Technician" /></SelectTrigger><SelectContent>{technicians.map((technician) => <SelectItem key={technician.id} value={String(technician.id)}>{technician.name}</SelectItem>)}</SelectContent></Select></div>
@@ -1896,21 +1864,22 @@ export default function ServiceWorkflowPage() {
                       </form>
                     )}
                   </CardContent></Card>
-                  {canManageSoftware && ["software_verification", "software_verification_pending"].includes(ticketDetail.workflow.stage) && (
-                    <Card><CardHeader><CardTitle className="text-base">Software Stage</CardTitle></CardHeader><CardContent>
+                  {canManageSoftware && ticketDetail.workflow.stage === "software_verification" && (
+                    <Card><CardHeader><CardTitle className="text-base">Ticket Software Workstream</CardTitle></CardHeader><CardContent>
                       <form onSubmit={submitSoftwareResult} className="space-y-3">
+                        <p className="text-xs text-muted-foreground">Software verification is managed on the Ticket after the physical visit is completed. It is separate from Job Card status.</p>
                         <div className="space-y-1"><Label>Verification Outcome</Label><Select value={softwareResult} onValueChange={(value: "verified" | "not_required" | "failed") => setSoftwareResult(value)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="verified">Unit Verified Reporting</SelectItem><SelectItem value="not_required">Live Verification Not Required</SelectItem><SelectItem value="failed">Verification Failed</SelectItem></SelectContent></Select></div>
                         {softwareResult === "verified" ? (
                           <div className="space-y-1"><Label>Platform *</Label><Select value={softwareForm.platform} onValueChange={(platform) => setSoftwareForm((current) => ({ ...current, platform }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="pilot">Pilot</SelectItem><SelectItem value="cms">CMS</SelectItem><SelectItem value="pilot_cms">Pilot + CMS</SelectItem></SelectContent></Select></div>
                         ) : <div className="space-y-1"><Label>{softwareResult === "not_required" ? "Reason *" : "Failure Reason *"}</Label><Textarea required value={softwareForm.reason} onChange={(event) => setSoftwareForm((current) => ({ ...current, reason: event.target.value }))} /></div>}
                         <div className="space-y-1"><Label>Software notes</Label><Textarea value={softwareForm.notes} onChange={(event) => setSoftwareForm((current) => ({ ...current, notes: event.target.value }))} /></div>
-                        <p className="text-xs text-muted-foreground">Verify reporting while the Technician is still on site wherever practical. A failed on-site check returns the visit to hardware troubleshooting.</p>
+                        {softwareResult === "failed" && <p className="text-xs text-muted-foreground">A Software configuration failure remains in this Ticket workstream; it does not reopen or change the completed Job Card.</p>}
                         <Button type="submit" disabled={saving || (softwareResult !== "verified" && !softwareForm.reason.trim())}>{saving ? "Saving…" : "Save Verification"}</Button>
                       </form>
                       {ticketDetail.workflow.workType === "field_visit" && ticketDetail.workflow.stage === "software_verification" && (
                         <form onSubmit={submitSoftwareException} className="mt-5 space-y-3 border-t pt-4">
                           <h3 className="font-medium">Approve Post-Visit Exception</h3>
-                          <p className="text-xs text-muted-foreground">Use only when verification cannot practically be completed before the Technician leaves. The ticket stays open until verification or formal risk acceptance.</p>
+                          <p className="text-xs text-muted-foreground">Use when verification requires follow-up after the visit. The Ticket remains in Software Verification until verification or formal risk acceptance.</p>
                           {softwareExceptionError && <p className="text-sm text-destructive">{softwareExceptionError}</p>}
                           <div className="space-y-1"><Label>Exception Reason *</Label><Textarea required value={softwareExceptionForm.reason} onChange={(event) => setSoftwareExceptionForm((current) => ({ ...current, reason: event.target.value }))} /></div>
                           <div className="grid gap-3 sm:grid-cols-2">
@@ -1922,7 +1891,7 @@ export default function ServiceWorkflowPage() {
                       )}
                     </CardContent></Card>
                   )}
-                  {isManager && ticketDetail.workflow.stage === "software_verification_pending" && ticketDetail.workflow.softwareStatus === "post_visit_pending" && (
+                  {isManager && ticketDetail.workflow.stage === "software_verification" && ticketDetail.workflow.softwareStatus === "post_visit_pending" && (
                     <Card><CardHeader><CardTitle className="text-base">Manager Risk Acceptance</CardTitle></CardHeader><CardContent>
                       <form onSubmit={acceptSoftwareRisk} className="space-y-3">
                         <p className="text-sm text-muted-foreground">Risk acceptance is separate from Software verification. Record the reason before allowing the ticket to continue.</p>
@@ -1943,7 +1912,7 @@ export default function ServiceWorkflowPage() {
                       </form>
                     </CardContent></Card>
                   )}
-                  {isManager && ticketDetail.workflow.stage === "accounts" && (
+                  {isManager && ticketDetail.workflow.stage === "ready_to_close" && (
                     <Card><CardHeader><CardTitle className="text-base">Close Ticket</CardTitle></CardHeader><CardContent>
                       <form onSubmit={closeServiceTicket} className="space-y-3">
                         <div className="space-y-1"><Label>Resolution note *</Label><Textarea required value={resolutionNote} onChange={(event) => setResolutionNote(event.target.value)} /></div>
@@ -2027,7 +1996,7 @@ export default function ServiceWorkflowPage() {
                   ["Vehicle", [cardDetail.make, cardDetail.model, cardDetail.colour].filter(Boolean).join(" ")],
                   ["VESA", cardDetail.vesa],
                   ["Assigned Technician", cardDetail.fieldAgent?.name],
-                  ["Scheduled", cardDetail.scheduledAt ? formatDateTime(cardDetail.scheduledAt) : "Awaiting Scheduling"],
+                  ["Scheduled", cardDetail.scheduledAt ? formatDateTime(cardDetail.scheduledAt) : "No scheduled time recorded"],
                 ] as const).map(([label, value]) => <div key={label} className="rounded-md border p-3"><p className="text-xs text-muted-foreground">{label}</p><p className="font-medium">{value || "—"}</p></div>)}
               </div>
               {isManager && (
@@ -2133,7 +2102,7 @@ export default function ServiceWorkflowPage() {
                           {templatesQuery.isError ? "The linked template could not be loaded." : "Loading fields from the linked ticket template…"}
                         </p>
                       )}
-                      {["awaiting_scheduling", "scheduled"].includes(cardDetail.status) ? (
+                      {cardDetail.status === "scheduled" ? (
                         <div className="grid gap-3 sm:grid-cols-2">
                           <div className="space-y-1">
                             <Label>Technician</Label>
@@ -2215,9 +2184,9 @@ export default function ServiceWorkflowPage() {
 
               {mode === "technician" && cardDetail.status === "scheduled" && <Button type="button" disabled={saving} onClick={() => void startJobCard()}><Wrench className="mr-2 h-4 w-4" />Start Site Visit</Button>}
 
-              {mode === "technician" && cardDetail.status === "in_hardware" && (
+              {mode === "technician" && cardDetail.status === "in_progress" && !cardDetail.hardwareCompletedAt && (
                 <div className="space-y-4 rounded-md border p-4">
-                  <h3 className="font-semibold">Complete Site Visit</h3>
+                  <h3 className="font-semibold">Record Hardware Completion</h3>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="space-y-1"><Label>Hours *</Label><Input type="number" min="0.01" step="0.01" value={jobHours} onChange={(event) => setJobHours(event.target.value)} /></div>
                     <div className="flex items-end gap-2 pb-2"><input id="no-stock-used" type="checkbox" checked={noStockUsed} onChange={(event) => setNoStockUsed(event.target.checked)} /><Label htmlFor="no-stock-used">No stock used</Label></div>
@@ -2250,14 +2219,14 @@ export default function ServiceWorkflowPage() {
                     </div>
                   )}
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" disabled={saving || isUploading || !jobHours || !jobNotes.trim() || (!noStockUsed && usedStock.some((line) => !line.stockItemId || Number(line.quantity) < 1))} onClick={() => void completeJobCard()}>{saving ? "Saving…" : "Complete Hardware Work"}</Button>
+                    <Button type="button" disabled={saving || isUploading || !jobHours || !jobNotes.trim() || (!noStockUsed && usedStock.some((line) => !line.stockItemId || Number(line.quantity) < 1))} onClick={() => void completeJobCard()}>{saving ? "Saving…" : "Record Hardware Completion"}</Button>
                     <Button type="button" variant="destructive" disabled={saving || isUploading || !failureReason.trim()} onClick={() => void failJobCard()}>Failed / Client Unavailable</Button>
                   </div>
                   <div className="space-y-1"><Label>Reason if visit cannot be completed</Label><Textarea value={failureReason} onChange={(event) => setFailureReason(event.target.value)} placeholder="Client not on site / refused to sign / no access" /></div>
                 </div>
               )}
 
-              {mode === "technician" && cardDetail.status === "hardware_complete" && (
+              {mode === "technician" && cardDetail.status === "in_progress" && cardDetail.hardwareCompletedAt && (
                 <div className="space-y-3 rounded-md border p-4">
                   <h3 className="font-semibold">Client Signature</h3>
                   <p className="text-sm text-muted-foreground">Ask the client to sign below. The signature image and timestamp will be saved to this Job Card.</p>
@@ -2281,10 +2250,11 @@ export default function ServiceWorkflowPage() {
                 </div>
               )}
 
-              {(cardDetail.status === "hardware_complete" || cardDetail.status === "client_signed_off") && (
+              {(cardDetail.hardwareCompletedAt || cardDetail.status === "completed") && (
                 <Card><CardHeader><CardTitle className="text-base">Visit Completion</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
                   <p>Hours: {cardDetail.hours ?? "—"}</p>
                   <p className="whitespace-pre-wrap">{cardDetail.installNotes || "No install notes."}</p>
+                  {cardDetail.hardwareCompletedAt && <p>Hardware completion recorded · {formatDateTime(cardDetail.hardwareCompletedAt)}</p>}
                   {cardDetail.usages?.map((usage) => <p key={usage.id}>{usage.quantity} {usage.unit} · {usage.name} {usage.deductedAt ? "· deducted" : ""}</p>)}
                   {cardDetail.signatures?.map((signature) => <p key={signature.id}>Client signature captured · {formatDateTime(signature.signedAt)}</p>)}
                 </CardContent></Card>
@@ -2294,10 +2264,10 @@ export default function ServiceWorkflowPage() {
                 {cardDetail.events.map((event) => <div key={event.id} className="border-l-2 pl-3 text-sm"><p>{event.description}</p><p className="text-xs text-muted-foreground">{formatDateTime(event.createdAt)}</p></div>)}
               </CardContent></Card> : null}
 
-              {isManager && cardDetail.status === "client_signed_off" && (
+              {isManager && cardDetail.status === "completed" && (
                 <div className="space-y-2 rounded-md border border-destructive/30 p-4">
                   <h3 className="font-semibold">Request Follow-up Visit</h3>
-                  <p className="text-sm text-muted-foreground">The signed-off visit remains as history. Scheduling will create a separate Job Card for any follow-up.</p>
+                  <p className="text-sm text-muted-foreground">The completed visit remains as history. Scheduling will create a separate Job Card for any physical follow-up.</p>
                   <Textarea value={unlockReason} onChange={(event) => setUnlockReason(event.target.value)} placeholder="Reason for follow-up" />
                   <Button type="button" variant="outline" disabled={saving || !unlockReason.trim()} onClick={() => void unlockJobCard()}>Request New Follow-up Visit</Button>
                 </div>

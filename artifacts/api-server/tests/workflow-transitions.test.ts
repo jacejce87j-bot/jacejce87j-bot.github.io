@@ -234,15 +234,15 @@ async function createTicketAtSoftwareVerification() {
   const card = await prepareAndSchedule(ticketId);
   await startVisit(ticketId, card.id);
   await completeHardware(card.id);
-  return { ticketId, card };
-}
-
-async function createTicketAtAccounts() {
-  const { ticketId, card } = await createTicketAtSoftwareVerification();
   const signature = await api("technician", `/service-workflow/job-cards/${card.id}/signature`, "POST", {
     objectPath: `/objects/${prefix}-${ticketId}-signature.svg`,
   });
   assert.equal(signature.status, 200, JSON.stringify(signature.body));
+  return { ticketId, card };
+}
+
+async function createTicketAtAccounts() {
+  const { ticketId } = await createTicketAtSoftwareVerification();
   const verified = await api("software", `/service-workflow/${ticketId}/software`, "POST", {
     action: "verified",
     platform: "pilot",
@@ -260,7 +260,7 @@ async function startVisit(ticketId: number, cardId: number) {
     `select stage from service_ticket_workflows where ticket_id=$1`,
     [ticketId],
   );
-  assert.equal(workflow.rows[0].stage, "in_hardware");
+  assert.equal(workflow.rows[0].stage, "visit_in_progress");
 }
 
 async function completeHardware(cardId: number) {
@@ -270,6 +270,13 @@ async function completeHardware(cardId: number) {
     stockUsed: [],
     noStockUsed: true,
     photos: [],
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+}
+
+async function signVisit(cardId: number) {
+  const result = await api("technician", `/service-workflow/job-cards/${cardId}/signature`, "POST", {
+    objectPath: `/objects/${prefix}-${cardId}-signature.svg`,
   });
   assert.equal(result.status, 200, JSON.stringify(result.body));
 }
@@ -290,7 +297,7 @@ async function workflowState(ticketId: number) {
   return result.rows[0];
 }
 
-test("conversion, scheduling, start, completion, Software pass, Accounts, and closure gates", async () => {
+test("conversion, scheduling, visit evidence, Software pass, Accounts, and closure gates", async () => {
   const ticketId = await createStandardTicket();
   const converted = await triageFieldVisit(ticketId);
   assert.equal(converted.ticketId, ticketId);
@@ -319,19 +326,34 @@ test("conversion, scheduling, start, completion, Software pass, Accounts, and cl
   assert.equal(card.status, "scheduled");
   await startVisit(ticketId, card.id);
   await completeHardware(card.id);
-  assert.equal(await cardStatus(card.id), "hardware_complete");
-  assert.equal((await workflowState(ticketId)).stage, "software_verification");
+  assert.equal(await cardStatus(card.id), "in_progress", "Hardware completion evidence does not create another visit status.");
+  assert.equal((await workflowState(ticketId)).stage, "visit_in_progress");
+  const hardwareEvidence = await client.query<{ hardware_completed_at: Date | null }>(
+    `select hardware_completed_at from service_job_cards where id=$1`,
+    [card.id],
+  );
+  assert.ok(hardwareEvidence.rows[0].hardware_completed_at);
 
   const earlyClose = await api("admin", `/service-workflow/${ticketId}/close`, "POST", {
     resolutionNote: "Must not close before verification.",
   });
   assert.equal(earlyClose.status, 409);
 
-  const signature = await api("technician", `/service-workflow/job-cards/${card.id}/signature`, "POST", {
-    objectPath: "/objects/workflow-test-signature.svg",
+  const prematureSoftware = await api("software", `/service-workflow/${ticketId}/software`, "POST", {
+    action: "verified",
+    platform: "pilot",
   });
-  assert.equal(signature.status, 200, JSON.stringify(signature.body));
-  assert.equal((await workflowState(ticketId)).stage, "software_verification", "Sign-off must not block or substitute for Software verification.");
+  assert.equal(prematureSoftware.status, 409, "Software starts only after the completed visit is signed off.");
+
+  await signVisit(card.id);
+  assert.equal(await cardStatus(card.id), "completed");
+  assert.equal((await workflowState(ticketId)).stage, "software_verification");
+  const visitEvidenceEvents = await client.query<{ event_type: string }>(
+    `select event_type from service_job_card_events where job_card_id=$1`,
+    [card.id],
+  );
+  assert.ok(visitEvidenceEvents.rows.some((event) => event.event_type === "hardware_completed"));
+  assert.ok(visitEvidenceEvents.rows.some((event) => event.event_type === "client_signed_off"));
 
   const softwarePass = await api("software", `/service-workflow/${ticketId}/software`, "POST", {
     action: "verified",
@@ -358,6 +380,7 @@ test("conversion, scheduling, start, completion, Software pass, Accounts, and cl
     },
   });
   assert.equal(cleared.status, 200, JSON.stringify(cleared.body));
+  assert.equal((await workflowState(ticketId)).stage, "ready_to_close");
   const closed = await api("admin", `/service-workflow/${ticketId}/close`, "POST", {
     resolutionNote: "All required gates passed.",
   });
@@ -365,20 +388,22 @@ test("conversion, scheduling, start, completion, Software pass, Accounts, and cl
   assert.equal((await workflowState(ticketId)).stage, "closed");
 });
 
-test("on-site Software failure returns the same active visit to hardware troubleshooting", async () => {
+test("Software failure stays on the Ticket and leaves the completed visit historical", async () => {
   const ticketId = await createStandardTicket();
   await triageFieldVisit(ticketId);
   const card = await prepareAndSchedule(ticketId);
   await startVisit(ticketId, card.id);
   await completeHardware(card.id);
+  await signVisit(card.id);
 
   const failed = await api("software", `/service-workflow/${ticketId}/software`, "POST", {
     action: "failed",
     reason: "The unit is not reporting.",
   });
   assert.equal(failed.status, 200, JSON.stringify(failed.body));
-  assert.equal((await workflowState(ticketId)).stage, "in_hardware");
-  assert.equal(await cardStatus(card.id), "in_hardware");
+  assert.equal((await workflowState(ticketId)).stage, "software_verification");
+  assert.equal((await workflowState(ticketId)).software_status, "failed");
+  assert.equal(await cardStatus(card.id), "completed");
 });
 
 test("post-visit exception records owner and due time; only a manager can accept risk", async () => {
@@ -387,6 +412,7 @@ test("post-visit exception records owner and due time; only a manager can accept
   const card = await prepareAndSchedule(ticketId);
   await startVisit(ticketId, card.id);
   await completeHardware(card.id);
+  await signVisit(card.id);
 
   const dueAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
   const exception = await api("software", `/service-workflow/${ticketId}/software-exception`, "POST", {
@@ -395,7 +421,7 @@ test("post-visit exception records owner and due time; only a manager can accept
     dueAt,
   });
   assert.equal(exception.status, 200, JSON.stringify(exception.body));
-  assert.equal((await workflowState(ticketId)).stage, "software_verification_pending");
+  assert.equal((await workflowState(ticketId)).stage, "software_verification");
 
   const nonManagerRiskAcceptance = await api("software", `/service-workflow/${ticketId}/software-risk-acceptance`, "POST", {
     reason: "Attempt by non-manager must be rejected.",
@@ -405,12 +431,6 @@ test("post-visit exception records owner and due time; only a manager can accept
     reason: "Manager accepts the documented, time-bound risk.",
   });
   assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
-  assert.equal((await workflowState(ticketId)).stage, "client_signoff");
-
-  const signature = await api("technician", `/service-workflow/job-cards/${card.id}/signature`, "POST", {
-    objectPath: "/objects/workflow-test-risk-accepted-signature.svg",
-  });
-  assert.equal(signature.status, 200, JSON.stringify(signature.body));
   assert.equal((await workflowState(ticketId)).stage, "accounts");
 });
 
@@ -426,7 +446,7 @@ test("failed visits stay historical and rescheduling creates a new Job Card", as
     photos: [],
   });
   assert.equal(failed.status, 200, JSON.stringify(failed.body));
-  assert.equal((await workflowState(ticketId)).stage, "awaiting_scheduling");
+  assert.equal((await workflowState(ticketId)).stage, "follow_up_required");
   assert.equal(await cardStatus(firstCard.id), "visit_failed");
 
   const secondCard = await prepareAndSchedule(ticketId);
@@ -557,8 +577,8 @@ test("closure is blocked while a post-visit Software exception is pending", asyn
     resolutionNote: "Cannot close while verification is pending.",
   });
   assert.equal(close.status, 409);
-  assert.equal(await cardStatus(card.id), "hardware_complete");
-  assert.equal((await workflowState(ticketId)).stage, "software_verification_pending");
+  assert.equal(await cardStatus(card.id), "completed");
+  assert.equal((await workflowState(ticketId)).stage, "software_verification");
 });
 
 test("Accounts No Charge requires a reason", async () => {
@@ -626,13 +646,58 @@ test("Technicians cannot schedule visits and Software users cannot update Accoun
   assert.equal(unauthorizedAccounts.status, 403);
 });
 
+test("Technicians cannot perform Ticket-level Software actions", async () => {
+  const awaitingSchedulingTicketId = await createStandardTicket();
+  await triageFieldVisit(awaitingSchedulingTicketId);
+  const unauthorizedPreparation = await api(
+    "technician",
+    `/service-workflow/${awaitingSchedulingTicketId}/software-preparation`,
+    "POST",
+    { status: "prepared", notes: "Technician must not own Software preparation." },
+  );
+  assert.equal(unauthorizedPreparation.status, 403);
+
+  const { ticketId } = await createTicketAtSoftwareVerification();
+  const softwareActions: Array<[string, Record<string, unknown>]> = [
+    [`/service-workflow/${ticketId}/software`, {
+      action: "verified",
+      platform: "pilot",
+    }],
+    [`/service-workflow/${ticketId}/software`, {
+      action: "not_required",
+      reason: "Technician cannot waive Software verification.",
+    }],
+    [`/service-workflow/${ticketId}/software`, {
+      action: "failed",
+      reason: "Technician cannot record the Software outcome.",
+    }],
+    [`/service-workflow/${ticketId}/software-exception`, {
+      reason: "Technician cannot approve an exception.",
+      ownerUserId: users.accounts.id,
+      dueAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+    }],
+    [`/service-workflow/${ticketId}/software-risk-acceptance`, {
+      reason: "Technician cannot accept Software risk.",
+    }],
+  ];
+
+  for (const [path, body] of softwareActions) {
+    const response = await api("technician", path, "POST", body);
+    assert.equal(response.status, 403, `${path}: ${JSON.stringify(response.body)}`);
+  }
+  assert.equal((await workflowState(ticketId)).stage, "software_verification");
+});
+
 test("conversion reversal is rejected after a visit starts or completes", async () => {
   for (const complete of [false, true]) {
     const ticketId = await createStandardTicket();
     await triageFieldVisit(ticketId);
     const card = await prepareAndSchedule(ticketId);
     await startVisit(ticketId, card.id);
-    if (complete) await completeHardware(card.id);
+    if (complete) {
+      await completeHardware(card.id);
+      await signVisit(card.id);
+    }
 
     const reversal = await api("admin", `/service-workflow/${ticketId}/reverse-conversion`, "POST", {
       reason: "A visit has begun; this conversion cannot be reversed.",

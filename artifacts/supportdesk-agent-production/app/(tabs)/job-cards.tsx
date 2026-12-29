@@ -36,6 +36,7 @@ type JobCard = {
   fieldAgentId: number | null;
   status: string;
   scheduledAt: string | null;
+  hardwareCompletedAt: string | null;
   fleetNum: string | null;
   reg: string | null;
   deviceId: string | null;
@@ -63,7 +64,6 @@ type JobCard = {
     ticketTemplateId?: number | null;
     templateData?: Array<{ key: string; label: string; value: string }> | null;
   } | null;
-  workflow?: { stage: string } | null;
 };
 
 type ManagerWorkflow = {
@@ -73,7 +73,6 @@ type ManagerWorkflow = {
   contactName: string | null;
   serviceType: string;
   stage: string;
-  softwareStatus: string | null;
   lastJobCard: {
     id: number;
     cardNumber: number;
@@ -310,7 +309,7 @@ export default function JobCardsScreen() {
 
   const technician = fieldAgents.find((agent) => agent.id === technicianId);
   const canEditAssignment = Boolean(
-    selectedCard && ["awaiting_scheduling", "scheduled"].includes(selectedCard.status),
+    selectedCard?.status === "scheduled",
   );
   const availableStock = useMemo(
     () =>
@@ -862,9 +861,6 @@ export default function JobCardsScreen() {
                 </View>
                 <Text style={[styles.cardText, { color: colors.foreground }]}>
                   {workflow.serviceType.replace(/_/g, " ")}
-                  {workflow.softwareStatus
-                    ? ` · Software ${workflow.softwareStatus.replace(/_/g, " ")}`
-                    : ""}
                 </Text>
                 <Text style={[styles.helper, labelColor]}>
                   {jobCard
@@ -1107,6 +1103,11 @@ export default function JobCardsScreen() {
                 >
                   {selectedCard.status.replace(/_/g, " ")}
                 </Text>
+                {selectedCard.hardwareCompletedAt ? (
+                  <Text style={[styles.helper, labelColor]}>
+                    Hardware completion recorded. Capture client sign-off to complete this visit.
+                  </Text>
+                ) : null}
                 {selectedCard.installNotes ? (
                   <Text style={[styles.helper, labelColor]}>
                     Notes: {selectedCard.installNotes}
@@ -1146,7 +1147,7 @@ export default function JobCardsScreen() {
                     )}
                   </Pressable>
                 ) : null}
-                {!managerMode && selectedCard.status === "in_hardware" ? (
+                {!managerMode && selectedCard.status === "in_progress" && !selectedCard.hardwareCompletedAt ? (
                   <View style={styles.buttonRow}>
                     <Pressable
                       disabled={isSaving}
@@ -1182,7 +1183,7 @@ export default function JobCardsScreen() {
                     </Pressable>
                   </View>
                 ) : null}
-                {!managerMode && selectedCard.status === "hardware_complete" ? (
+                {!managerMode && selectedCard.status === "in_progress" && selectedCard.hardwareCompletedAt ? (
                   <Pressable
                     disabled={isSaving}
                     onPress={() => {
@@ -1197,9 +1198,9 @@ export default function JobCardsScreen() {
                     </Text>
                   </Pressable>
                 ) : null}
-                {!managerMode && selectedCard.status === "client_signed_off" ? (
+                {!managerMode && selectedCard.status === "completed" ? (
                   <Text style={[styles.helper, { color: colors.primary }]}>
-                    Client sign-off recorded. This Job Card is locked.
+                    Client sign-off recorded. This visit is completed and locked.
                   </Text>
                 ) : null}
               </View>

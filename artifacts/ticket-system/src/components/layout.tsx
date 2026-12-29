@@ -146,28 +146,28 @@ export function AppLayout({ children }: LayoutProps) {
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">
-      <nav className="w-64 border-r border-border bg-sidebar flex-shrink-0 flex flex-col">
+      <nav aria-label="Primary navigation" className="w-16 flex-shrink-0 flex flex-col border-r border-border bg-sidebar md:w-64">
         {/* Navigation Header */}
-        <div className="h-14 flex items-center justify-between px-4 border-b border-sidebar-border">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex h-14 items-center justify-center border-b border-sidebar-border px-2 md:justify-between md:px-4">
+          <div className="flex min-w-0 items-center gap-2.5">
             <img 
               src="/orion-logo.png" 
               alt="Orion" 
               className="h-6 w-auto object-contain flex-shrink-0" 
             />
-            <span className="font-bold text-lg text-sidebar-foreground tracking-tight truncate">
+            <span className="hidden truncate text-lg font-bold tracking-tight text-sidebar-foreground md:block">
               {isSalesAccount ? "SalesDesk" : "SupportDesk"}
             </span>
           </div>
-          {!isSalesAccount && <NotificationBell />}
+          {!isSalesAccount && <div className="hidden md:block"><NotificationBell /></div>}
         </div>
 
         {/* Navigation Links */}
         <div className="flex-1 overflow-y-auto py-4">
-          <div className="space-y-5 px-3">
+          <div className="space-y-5 px-1 md:px-3">
             {navGroups.map((group) => (
               <section key={group.label} aria-label={group.label}>
-                <h2 className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-sidebar-foreground/50">
+                <h2 className="hidden px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-sidebar-foreground/50 md:block">
                   {group.label}
                 </h2>
                 <ul className="space-y-1">
@@ -180,14 +180,16 @@ export function AppLayout({ children }: LayoutProps) {
                         <Link
                           href={item.href}
                           className={cn(
-                            "flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors",
+                            "flex items-center justify-center gap-3 rounded-md px-2 py-2 text-sm font-medium transition-colors md:justify-start md:px-3",
                             isActive
                               ? "bg-sidebar-accent text-sidebar-accent-foreground"
                               : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
                           )}
+                          aria-label={item.label}
+                          title={item.label}
                         >
                           <item.icon className="h-4 w-4" />
-                          {item.label}
+                          <span className="hidden md:inline">{item.label}</span>
                         </Link>
                       </li>
                     );
@@ -199,8 +201,8 @@ export function AppLayout({ children }: LayoutProps) {
         </div>
 
         {/* User Footer & Logout */}
-        <div className="border-t border-sidebar-border p-3">
-          <div className="mb-2 rounded-md px-3 py-2">
+        <div className="border-t border-sidebar-border p-2 md:p-3">
+          <div className="mb-2 hidden rounded-md px-3 py-2 md:block">
             <div className="truncate text-sm font-medium text-sidebar-foreground">
               {[user?.firstName, user?.lastName].filter(Boolean).join(" ") ||
                 "Support user"}
@@ -212,10 +214,12 @@ export function AppLayout({ children }: LayoutProps) {
           <button
             type="button"
             onClick={handleLogout}
-            className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+            className="flex w-full items-center justify-center gap-3 rounded-md px-2 py-2 text-sm font-medium text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent/50 hover:text-sidebar-foreground md:justify-start md:px-3"
+            aria-label="Log out"
+            title="Log out"
           >
             <LogOut className="h-4 w-4" />
-            Log out
+            <span className="hidden md:inline">Log out</span>
           </button>
         </div>
       </nav>

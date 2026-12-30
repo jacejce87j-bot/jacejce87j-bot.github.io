@@ -87,7 +87,54 @@ The clone was restored from a verified backup and used for workflow integration 
 
 ## Remaining evidence gaps
 
-- No post-migration mobile end-to-end pass has verified visit start, hardware evidence, sign-off, and the final simplified `Completed` card / `Software Verification` Ticket combination.
-- No complete manual role walkthrough has been captured for Software failure/exception, Accounts disposition, and final closure.
-- No dedicated automated UI test verifies that the mobile workspace label changes for different configured API environments; the local API label has been manually verified in Expo Web.
-- API tests do not yet include an invalid Accounts-clearing checklist case or a database-wide legacy-status migration fixture beyond the inspected local and clone records.
+- Photo PDF download was not conclusively verified in Playwright; the photo report showed a correct empty-photo state and no UI crash, but a real browser download needs a repeat QA pass with a populated photo fixture.
+- The mobile static build script reached Metro but the Windows build process returned `spawn EINVAL`; mobile TypeScript typecheck passed.
+- No production deployment or production database migration has been performed.
+- Dirty [main](C:\Users\lance\Documents\ReplitExport-jacejce87j\Zendesk-Salesforce) remains the source reference for unported legacy work and retains exactly 65 dirty status entries; archive `.tar.gz` files are excluded.
+
+## Integration batch evidence
+
+The isolated `integration/supportdesk-release` branch has covered the legacy dirty-main features through these local commits:
+
+| Batch | Commit | Integrated coverage |
+|---|---|---|
+| 1 | `bb6610d862f4ed141f9d7541ef8a2ad3b0d15c10` | Sales CRM stock migration, Sales schema, deployment migration sequence |
+| 2A | `79ef047f9c4bd2ce6f3c26efb9c4cfb2ffcb727b` | `resolvedToday` API, Johannesburg date filtering, dashboard contract |
+| 3 | `f7cecaebf74eddaa02db355f5625716e54a2c5c3` | Integrated web shell |
+| 3 follow-up | `504596917b26b44861a5b275cbc6109deae77da6` | Mobile 390px sidebar and layout behavior |
+| 4 | `191e9dee1d9d99dee71c3f13ee17f35988d66dd3` | Dashboard and report-builder UI/API |
+| 5A | `e2d60c4f28d04081db09c527fc41db2b82c66e49` | Sales API, authorization and price history |
+| 5B | `9ad415d1d91b5c55cccaa7bcb13eab0f09637f` | Sales, stock and settings UI |
+| 6 | `4ae834eafdb88d94abc8d139a57915f34376aa6a` | Login, password-change, users and auth contracts |
+| 7A | `5c4ed822fb9c27b3038f5ada9162431f81519801` | Ticket list/new UI and resolvedToday filters |
+| 7B | `645b6a840d134fb32a107f92e776b05baa495240` | Ticket detail and department-scoped authorization |
+| 8A | `754af9b3be6bc3cd5986f85dfb8edc42382f62d7` | Ticket-detail photo report, PDF helper and report storage authorization |
+| 8B | `3c87bcd7e755d8539e55da90c0b88d9295378880` | Mobile unified Job Card Software handoff display |
+| 8C | `df1b1b79e3900f981a907402bf0ac281587c8869` | Copy-only agents, contacts, organisations and report wording reconciliation |
+
+### Unified workflow coverage
+
+The integrated API preserves separate Ticket and Job Card state machines:
+
+- Ticket stages: `triage`, `awaiting_scheduling`, `scheduled`, `visit_in_progress`, `software_verification`, `follow_up_required`, `accounts`, `ready_to_close`, `closed`.
+- Job Card states: `scheduled`, `in_progress`, `completed`, `visit_failed`, `cancelled`.
+- Hardware completion and client signature are separate evidence fields/events; signature completes the visit and advances the Ticket to Software verification.
+- Software and Accounts remain separate closure gates.
+- Department, role, assignment and manager authorization is enforced by the API and mirrored by web/mobile behavior.
+- The SalesDesk, stock, settings, photo reports and mobile surfaces remain isolated from Ticket workflow authorization weaknesses.
+
+### Batch 7B and 8A authorization fixes
+
+Batch 7B added department-scoped detail/comment/update guards; cross-department agents receive `403` for detail, comments and mutations. Internal comments remain visible only to authorized staff and matching-department agents.
+
+Batch 8A added photo-report storage enforcement: report access requires Admin or Supervisor role, and `?report=true` object retrieval only allows a ticket attachment or public-comment attachment. Internal-comment photos are excluded.
+
+### Verification summary
+
+- Workflow integration suite: **15/15 passing**
+- Migration fixture suite: **2/2 passing**
+- API typecheck: passed across integrated batches
+- Web typecheck and production build: passed
+- Mobile TypeScript typecheck: passed
+- `git diff --check`: passed
+- Dirty main remains 65 status entries; no production deployment or merge was performed

@@ -21,6 +21,7 @@ import SlaReports from "@/pages/reports/sla";
 import AgentKpisReport from "@/pages/reports/agent-kpis";
 import ReportBuilder from "@/pages/reports/builder";
 import TicketDetailsReport from "@/pages/reports/ticket-details";
+import TicketDetailsPhotosReport from "@/pages/reports/ticket-details-photos";
 import KnowledgeBasePage from "@/pages/knowledge-base";
 import TicketDetail from "@/pages/tickets/[id]";
 import ServiceWorkflowPage from "@/pages/service-workflow";
@@ -101,6 +102,7 @@ function AppRoutes() {
       <Route path="/reports/organizations" component={OrganizationReports} />
       <Route path="/reports/builder" component={ReportBuilder} />
       <Route path="/reports/ticket-details" component={TicketDetailsReport} />
+      <Route path="/reports/ticket-details-photos" component={TicketDetailsPhotosReport} />
       <Route path="/reports/health" component={HealthReportPage} />
       <Route path="/reports/sla" component={SlaReports} />
       <Route path="/reports/agent-kpis" component={AgentKpisReport} />

@@ -393,6 +393,34 @@ router.get('/storage/objects/*path', async (req: Request, res: Response) => {
     const wildcardPath = Array.isArray(raw) ? raw.join('/') : raw;
     const objectPath = `/objects/${wildcardPath}`;
 
+    if (req.query.report === 'true') {
+      const role = String(req.user?.role ?? '').toLowerCase();
+      if (role !== 'admin' && role !== 'supervisor') {
+        res.status(403).json({ error: 'Admin or supervisor access required.' });
+        return;
+      }
+      const allowed = await pool.query(
+        `SELECT EXISTS (
+           SELECT 1
+           FROM tickets t
+           CROSS JOIN LATERAL jsonb_array_elements(COALESCE(t.attachments, '[]'::jsonb)) attachment
+           WHERE attachment->>'objectPath' = $1
+              OR attachment->>'previewObjectPath' = $1
+         ) OR EXISTS (
+           SELECT 1
+           FROM comments c
+           CROSS JOIN LATERAL jsonb_array_elements(COALESCE(c.attachments, '[]'::jsonb)) attachment
+           WHERE c.is_public = true
+             AND (attachment->>'objectPath' = $1 OR attachment->>'previewObjectPath' = $1)
+         ) AS allowed`,
+        [objectPath],
+      );
+      if (!allowed.rows[0]?.allowed) {
+        res.status(403).json({ error: 'Photo is not available to this report.' });
+        return;
+      }
+    }
+
     // First attempt: object storage (external). If not configured or the object is missing,
     // fall back cleanly to the database-backed attachment blob.
     try {

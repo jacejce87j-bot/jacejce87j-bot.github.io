@@ -202,6 +202,9 @@ export default function Reports() {
             <Link href="/reports/ticket-details-photos">
               <Button variant="outline">Ticket Details + Photos</Button>
             </Link>
+            <Link href="/reports/ticket-details-photos">
+              <Button variant="outline">Ticket Details + Photos</Button>
+            </Link>
             <Button variant="outline" onClick={exportWorkbook}>
               <FileSpreadsheet className="mr-2 h-4 w-4" />
               Export XLSX

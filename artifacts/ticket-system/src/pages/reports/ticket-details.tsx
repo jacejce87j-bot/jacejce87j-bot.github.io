@@ -262,6 +262,9 @@ export default function TicketDetailsReport() {
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Link href="/reports/ticket-details-photos">
+              <Button variant="outline">Portrait PDF + Photos</Button>
+            </Link>
             <Button variant="outline" onClick={exportCsv} disabled={loading || rows.length === 0}><Download className="mr-2 h-4 w-4" />CSV</Button>
             <Button variant="outline" onClick={exportXlsx} disabled={loading || rows.length === 0}><FileSpreadsheet className="mr-2 h-4 w-4" />XLSX</Button>
             <Button variant="outline" onClick={() => void exportPdf()} disabled={loading || rows.length === 0}><FileText className="mr-2 h-4 w-4" />PDF</Button>

@@ -56,6 +56,24 @@ import { z } from "zod";
 
 const router = Router();
 
+function isTicketManager(req: Request) {
+  return req.user?.role === "admin" || req.user?.role === "supervisor";
+}
+
+function getAgentTicketVisibilityCondition(req: Request) {
+  if (isTicketManager(req)) return undefined;
+  if (req.user?.role !== "agent") return sql`FALSE`;
+  if (!req.agent?.id) return sql`FALSE`;
+
+  const department = req.agent.department;
+  return department
+    ? or(
+      eq(ticketsTable.assigneeId, req.agent.id),
+      eq(ticketsTable.department, department),
+    )
+    : eq(ticketsTable.assigneeId, req.agent.id);
+}
+
 function canAccessTicketDepartment(req: Request, ticket: { department: string | null; assigneeId: number | null }) {
   if (req.user?.role === "admin" || req.user?.role === "supervisor") return true;
   if (req.user?.role !== "agent") return false;
@@ -430,6 +448,8 @@ async function listTickets(req: Request, res: Response) {
   const offset = (page - 1) * limit;
 
   const conditions = [];
+  const visibilityCondition = getAgentTicketVisibilityCondition(req);
+  if (visibilityCondition) conditions.push(visibilityCondition);
   if (query.status) conditions.push(eq(ticketsTable.status, query.status));
   if (query.resolvedToday) {
     conditions.push(
@@ -843,6 +863,9 @@ router.get("/:id", async (req, res) => {
 
 // ─── UPDATE TICKET ────────────────────────────────────────────────────────────
 router.patch("/bulk-assignment", async (req, res) => {
+  if (!isTicketManager(req)) {
+    return res.status(403).json({ error: "Only administrators and supervisors can bulk-assign tickets." });
+  }
   const parsed = bulkAssignmentSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
@@ -1377,6 +1400,9 @@ router.delete("/:id/stock-usage/:usageId", async (req, res) => {
 
 // ─── MERGE TICKET ─────────────────────────────────────────────────────────────
 router.post("/:id/merge", async (req, res) => {
+  if (!isTicketManager(req)) {
+    return res.status(403).json({ error: "Only administrators and supervisors can merge tickets." });
+  }
   const sourceId = Number(req.params.id);
   const { targetTicketId } = req.body as { targetTicketId: number };
 
@@ -1447,6 +1473,9 @@ router.post("/:id/merge", async (req, res) => {
 
 // ─── DELETE TICKET ────────────────────────────────────────────────────────────
 router.delete("/:id", async (req, res) => {
+  if (!isTicketManager(req)) {
+    return res.status(403).json({ error: "Only administrators and supervisors can delete tickets." });
+  }
   const { id } = DeleteTicketParams.parse({ id: Number(req.params.id) });
   if (await hasJobCardWorkflow(id)) {
     return res.status(409).json({ error: "Tickets with a linked Service workflow or Job Card cannot be deleted." });

@@ -171,7 +171,8 @@ function canManageTemplates(req: any) {
 }
 
 function allowLocalTemplateBypass(req: any) {
-  return process.env.ALLOW_UNAUTH_TEMPLATES === "true" || process.env.NODE_ENV !== "production";
+  if (process.env.NODE_ENV === "production") return false;
+  return process.env.ALLOW_UNAUTH_TEMPLATES === "true";
 }
 
 function serializePolicy(policy: typeof slaPoliciesTable.$inferSelect) {

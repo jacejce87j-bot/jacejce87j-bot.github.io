@@ -55,6 +55,17 @@ import { isJohannesburgToday } from "../lib/business-date";
 import { z } from "zod";
 
 const router = Router();
+
+function canAccessTicketDepartment(req: Request, ticket: { department: string | null; assigneeId: number | null }) {
+  if (req.user?.role === "admin" || req.user?.role === "supervisor") return true;
+  if (req.user?.role !== "agent") return false;
+  return ticket.assigneeId === req.agent?.id || (
+    ticket.department != null
+    && req.agent?.department != null
+    && ticket.department === req.agent.department
+  );
+}
+
 async function isServiceWorkflowTicket(ticketId: number) {
   const [workflow] = await db.select({ ticketId: serviceTicketWorkflowsTable.ticketId })
     .from(serviceTicketWorkflowsTable)
@@ -816,6 +827,9 @@ router.get("/:id", async (req, res) => {
   if (await isServiceWorkflowTicket(id)) return res.status(404).json({ error: "Ticket not found" });
   const [ticket] = await db.select().from(ticketsTable).where(eq(ticketsTable.id, id));
   if (!ticket) return res.status(404).json({ error: "Ticket not found" });
+  if (!canAccessTicketDepartment(req, ticket)) {
+    return res.status(403).json({ error: "This ticket belongs to another department." });
+  }
 
   const [agent, contact, org, ccRow] = await Promise.all([
     ticket.assigneeId ? db.select().from(agentsTable).where(eq(agentsTable.id, ticket.assigneeId)).then((r) => r[0]) : null,
@@ -929,6 +943,9 @@ router.patch("/:id", async (req, res) => {
 
   const [existing] = await db.select().from(ticketsTable).where(eq(ticketsTable.id, id));
   if (!existing) return res.status(404).json({ error: "Ticket not found" });
+  if (!canAccessTicketDepartment(req, existing)) {
+    return res.status(403).json({ error: "This ticket belongs to another department." });
+  }
   if (body.ticketTemplateId != null) {
     const [template] = await db.select({ id: ticketTemplatesTable.id }).from(ticketTemplatesTable)
       .where(eq(ticketTemplatesTable.id, body.ticketTemplateId)).limit(1);
@@ -1442,6 +1459,11 @@ router.delete("/:id", async (req, res) => {
 router.get("/:id/comments", async (req, res) => {
   const { id } = ListTicketCommentsParams.parse({ id: Number(req.params.id) });
   if (await isServiceWorkflowTicket(id)) return res.status(404).json({ error: "Ticket not found" });
+  const [ticket] = await db.select().from(ticketsTable).where(eq(ticketsTable.id, id)).limit(1);
+  if (!ticket) return res.status(404).json({ error: "Ticket not found" });
+  if (!canAccessTicketDepartment(req, ticket)) {
+    return res.status(403).json({ error: "This ticket belongs to another department." });
+  }
   const comments = await db
     .select()
     .from(commentsTable)
@@ -1455,7 +1477,10 @@ router.get("/:id/comments", async (req, res) => {
       : [];
   const agentMap = new Map(agents.map((a) => [a.id, a]));
 
-  const result = comments.map((c) => {
+  const canViewInternal = req.user?.role === "admin" || req.user?.role === "supervisor";
+  const result = comments.filter((c) =>
+    c.isPublic || canViewInternal || (req.user?.role === "agent" && canAccessTicketDepartment(req, ticket))
+  ).map((c) => {
     const author = c.authorId ? agentMap.get(c.authorId) : null;
     return {
       id: c.id,
@@ -1481,6 +1506,9 @@ router.post("/:id/comments", async (req, res) => {
 
   const [ticket] = await db.select().from(ticketsTable).where(eq(ticketsTable.id, id));
   if (!ticket) return res.status(404).json({ error: "Ticket not found" });
+  if (!canAccessTicketDepartment(req, ticket)) {
+    return res.status(403).json({ error: "This ticket belongs to another department." });
+  }
   if (await isServiceWorkflowTicket(id)) {
     return res.status(409).json({ error: "Service activity is recorded on the Ticket and Job Card history." });
   }

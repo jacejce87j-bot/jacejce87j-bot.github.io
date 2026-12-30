@@ -166,7 +166,7 @@ function renderTicketReferences(text: string) {
       <Link
         key={`${match[1]}-${index}`}
         href={`/tickets/${match[1]}`}
-        className="font-medium text-primary underline-offset-2 hover:underline"
+        className="font-medium text-link underline-offset-2 hover:underline"
       >
         {part}
       </Link>
@@ -1278,7 +1278,7 @@ export default function TicketDetail() {
 
             <div className="space-y-3 border-t border-border pt-4">
               <div>
-                <h3 className="font-semibold text-sm uppercase tracking-wider text-muted-foreground">Stock used</h3>
+                <h3 className="font-semibold text-sm uppercase tracking-wider text-muted-foreground">Stock Used</h3>
                 <p className="mt-1 text-xs text-muted-foreground">
                   {stockUsesJobCards
                     ? "Stock for managed service work must be recorded against a Job Card, where applicable."
@@ -1288,7 +1288,7 @@ export default function TicketDetail() {
               {stockUsesJobCards ? (
                 <Link
                   href={`/service-tickets?ticketId=${ticket.id}`}
-                  className="inline-flex text-sm font-medium text-primary underline-offset-2 hover:underline"
+                  className="inline-flex text-sm font-medium text-link underline-offset-2 hover:underline"
                 >
                   Open linked Job Card to view or record stock
                 </Link>
@@ -1395,7 +1395,7 @@ export default function TicketDetail() {
             </div>
 
             <div className="space-y-3 pt-4 border-t border-border">
-              <h3 className="font-semibold text-sm uppercase tracking-wider text-muted-foreground">Template details</h3>
+              <h3 className="font-semibold text-sm uppercase tracking-wider text-muted-foreground">Template Details</h3>
               <div className="space-y-3">
                 <Select
                   value={selectedTemplateId !== null
@@ -1643,7 +1643,7 @@ export default function TicketDetail() {
                   {ticket.department === "technical_support" && (
                     <Link
                       href={`/service-tickets?ticketId=${ticket.id}`}
-                      className="mt-2 inline-flex text-xs font-medium text-primary underline-offset-2 hover:underline"
+                      className="mt-2 inline-flex text-xs font-medium text-link underline-offset-2 hover:underline"
                     >
                       Open linked Job Card workflow
                     </Link>
@@ -1652,7 +1652,7 @@ export default function TicketDetail() {
 
                 {ticket.organization && (
                   <div>
-                    <div className="text-xs text-muted-foreground mb-1.5">Organization</div>
+                    <div className="text-xs text-muted-foreground mb-1.5">Organisation</div>
                     <Link href={`/organizations/${ticket.organization.id}`} className="text-sm font-medium hover:underline flex items-center gap-2">
                       <Globe className="h-3 w-3" /> {ticket.organization.name}
                     </Link>

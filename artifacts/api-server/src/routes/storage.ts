@@ -27,6 +27,165 @@ function hasAuthenticatedSession(req: Request): boolean {
   return req.isAuthenticated?.() ?? false;
 }
 
+function isManager(req: Request) {
+  return req.user?.role === 'admin' || req.user?.role === 'supervisor';
+}
+
+async function isTicketAttachmentAuthorized(req: Request, objectPath: string): Promise<boolean> {
+  const role = String(req.user?.role ?? '').toLowerCase();
+  if (role !== 'agent' && !isManager(req)) return false;
+
+  const ticketResult = await pool.query(
+    `SELECT t.id, t.department, t.assignee_id
+       FROM tickets t
+       CROSS JOIN LATERAL jsonb_array_elements(COALESCE(t.attachments, '[]'::jsonb)) attachment
+      WHERE attachment->>'objectPath' = $1
+         OR attachment->>'previewObjectPath' = $1
+      LIMIT 1`,
+    [objectPath],
+  );
+  if (ticketResult.rowCount) {
+    const ticket = ticketResult.rows[0];
+    if (isManager(req)) return true;
+    return ticket.assignee_id === req.agent?.id
+      || Boolean(ticket.department && req.agent?.department === ticket.department);
+  }
+
+  const commentResult = await pool.query(
+    `SELECT c.is_public, t.department, t.assignee_id
+       FROM comments c
+       JOIN tickets t ON t.id = c.ticket_id
+       CROSS JOIN LATERAL jsonb_array_elements(COALESCE(c.attachments, '[]'::jsonb)) attachment
+      WHERE attachment->>'objectPath' = $1
+         OR attachment->>'previewObjectPath' = $1
+      LIMIT 1`,
+    [objectPath],
+  );
+  if (commentResult.rowCount) {
+    const comment = commentResult.rows[0];
+    if (isManager(req)) return true;
+    const ticketAccess = comment.assignee_id === req.agent?.id
+      || Boolean(comment.department && req.agent?.department === comment.department);
+    if (!ticketAccess) return false;
+    return comment.is_public || req.user?.role === 'agent';
+  }
+
+  const tableResult = await pool.query(
+    `SELECT a.ticket_id, c.ticket_id AS comment_ticket_id, c.is_public AS comment_is_public
+       FROM attachments a
+       LEFT JOIN comments c ON c.id = a.comment_id
+      WHERE '/objects/' || a.id = $1
+      LIMIT 1`,
+    [objectPath],
+  );
+  if (tableResult.rowCount) {
+    const row = tableResult.rows[0];
+    if (isManager(req)) return true;
+    if (row.comment_ticket_id) {
+      const commentTicket = await pool.query(
+        `SELECT t.department, t.assignee_id
+           FROM tickets t
+          WHERE t.id = $1
+          LIMIT 1`,
+        [row.comment_ticket_id],
+      );
+      if (!commentTicket.rowCount) return false;
+      const ticket = commentTicket.rows[0];
+      const ticketAccess = ticket.assignee_id === req.agent?.id
+        || Boolean(ticket.department && req.agent?.department === ticket.department);
+      return Boolean(ticketAccess && (row.comment_is_public || req.user?.role === 'agent'));
+    }
+    if (row.ticket_id) {
+      const ticket = await pool.query(
+        `SELECT department, assignee_id FROM tickets WHERE id = $1 LIMIT 1`,
+        [row.ticket_id],
+      );
+      if (!ticket.rowCount) return false;
+      const current = ticket.rows[0];
+      return current.assignee_id === req.agent?.id
+        || Boolean(current.department && req.agent?.department === current.department);
+    }
+  }
+
+  return false;
+}
+
+async function isJobCardObjectAuthorized(req: Request, objectPath: string): Promise<boolean> {
+  if (req.user?.role !== 'agent' && !isManager(req)) return false;
+
+  const fieldAgentResult = await pool.query(
+    `SELECT id FROM field_agents
+      WHERE agent_id = $1 OR user_id = $2
+      LIMIT 1`,
+    [req.agent?.id ?? null, req.user?.id ?? null],
+  );
+  const fieldAgentId = fieldAgentResult.rows[0]?.id ?? null;
+
+  const photoResult = await pool.query(
+    `SELECT jc.field_agent_id, jc.status, wf.stage
+       FROM service_job_cards jc
+       JOIN service_ticket_workflows wf ON wf.ticket_id = jc.ticket_id
+       CROSS JOIN LATERAL jsonb_array_elements(COALESCE(jc.photos, '[]'::jsonb)) photo
+      WHERE photo->>'objectPath' = $1
+         OR photo->>'previewObjectPath' = $1
+      LIMIT 1`,
+    [objectPath],
+  );
+  if (photoResult.rowCount) {
+    const card = photoResult.rows[0];
+    if (isManager(req)) return true;
+    if (fieldAgentId && card.field_agent_id === fieldAgentId) return true;
+    if (req.agent?.department === 'scheduling'
+      && ['awaiting_scheduling', 'scheduled', 'follow_up_required'].includes(card.stage)) return true;
+    if (req.agent?.department === 'software_support' && card.stage === 'software_verification') return true;
+    if (req.agent?.department === 'accounts' && ['accounts', 'ready_to_close'].includes(card.stage)) return true;
+    return false;
+  }
+
+  const signatureResult = await pool.query(
+    `SELECT jc.field_agent_id, jc.status, wf.stage
+       FROM service_job_card_signatures sig
+       JOIN service_job_cards jc ON jc.id = sig.job_card_id
+       JOIN service_ticket_workflows wf ON wf.ticket_id = jc.ticket_id
+      WHERE sig.object_path = $1
+      LIMIT 1`,
+    [objectPath],
+  );
+  if (signatureResult.rowCount) {
+    const card = signatureResult.rows[0];
+    if (isManager(req)) return true;
+    if (fieldAgentId && card.field_agent_id === fieldAgentId) return true;
+    if (req.agent?.department === 'software_support' && card.stage === 'software_verification') return true;
+    if (req.agent?.department === 'accounts' && ['accounts', 'ready_to_close'].includes(card.stage)) return true;
+    return false;
+  }
+
+  return false;
+}
+
+async function isAvatarAuthorized(req: Request, objectPath: string): Promise<boolean> {
+  if (!req.user?.role) return false;
+  const result = await pool.query(
+    `SELECT 1
+       FROM agents
+      WHERE avatar_url = $1
+      UNION ALL
+     SELECT 1
+       FROM users
+      WHERE profile_image_url = $1
+      LIMIT 1`,
+    [objectPath],
+  );
+  return Boolean(result.rowCount);
+}
+
+async function isPrivateObjectAuthorized(req: Request, objectPath: string): Promise<boolean> {
+  if (await isTicketAttachmentAuthorized(req, objectPath)) return true;
+  if (await isJobCardObjectAuthorized(req, objectPath)) return true;
+  if (await isAvatarAuthorized(req, objectPath)) return true;
+  return false;
+}
+
 function shouldFallBackToDb(err: unknown): boolean {
   if (err instanceof ObjectNotFoundError) {
     return true;
@@ -419,6 +578,9 @@ router.get('/storage/objects/*path', async (req: Request, res: Response) => {
         res.status(403).json({ error: 'Photo is not available to this report.' });
         return;
       }
+    } else if (!(await isPrivateObjectAuthorized(req, objectPath))) {
+      res.status(403).json({ error: 'Private object access denied.' });
+      return;
     }
 
     // First attempt: object storage (external). If not configured or the object is missing,

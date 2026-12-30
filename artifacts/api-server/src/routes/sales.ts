@@ -42,6 +42,7 @@ import {
   salesCrmDealStockAllocationsTable,
   salesCrmStockItemsTable,
   salesCrmStockMovementsTable,
+  salesCrmStockPriceHistoryTable,
   salesDealsTable,
   salesDealStockAllocationsTable,
   salesDealStageHistoryTable,
@@ -260,6 +261,18 @@ const crmStockAdjustmentSchema = z.object({
   quantityDelta: z.number().int().min(-1_000_000).max(1_000_000).refine((value) => value !== 0),
   reason: z.string().trim().min(1).max(500),
 }).strict();
+
+const crmStockPriceSchema = z.object({
+  priceStatus: z.enum(["fixed", "on_request", "not_listed"]),
+  unitPriceExclVat: z.number().finite().min(0).max(maxDealValue).nullable(),
+  reason: z.string().trim().min(1).max(500),
+}).strict().refine(
+  (value) => value.priceStatus === "fixed"
+    ? value.unitPriceExclVat !== null
+      && Math.abs(value.unitPriceExclVat * 100 - Math.round(value.unitPriceExclVat * 100)) < 0.000001
+    : value.unitPriceExclVat === null,
+  { message: "A fixed price must have a value to two decimal places; other price statuses must not have a value." },
+);
 
 const createGoalSchema = z.object({
   agentId: z.number().int().positive().optional(),
@@ -898,6 +911,106 @@ router.get("/crm-stock", async (_req, res) => {
   res.json({ data: items });
 });
 
+router.get("/crm-stock/items/:id/price-history", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) {
+    return res.status(400).json({ error: "Invalid CRM stock item." });
+  }
+  const item = await db.select({
+    id: salesCrmStockItemsTable.id,
+    code: salesCrmStockItemsTable.code,
+    name: salesCrmStockItemsTable.name,
+  }).from(salesCrmStockItemsTable)
+    .where(eq(salesCrmStockItemsTable.id, id))
+    .limit(1);
+  if (!item.length) return res.status(404).json({ error: "CRM stock item not found." });
+  const history = await db.select({
+    id: salesCrmStockPriceHistoryTable.id,
+    previousUnitPriceExclVat: salesCrmStockPriceHistoryTable.previousUnitPriceExclVat,
+    previousPriceStatus: salesCrmStockPriceHistoryTable.previousPriceStatus,
+    newUnitPriceExclVat: salesCrmStockPriceHistoryTable.newUnitPriceExclVat,
+    newPriceStatus: salesCrmStockPriceHistoryTable.newPriceStatus,
+    reason: salesCrmStockPriceHistoryTable.reason,
+    recordedByUserId: salesCrmStockPriceHistoryTable.recordedByUserId,
+    createdAt: salesCrmStockPriceHistoryTable.createdAt,
+  }).from(salesCrmStockPriceHistoryTable)
+    .where(eq(salesCrmStockPriceHistoryTable.stockItemId, id))
+    .orderBy(desc(salesCrmStockPriceHistoryTable.createdAt), desc(salesCrmStockPriceHistoryTable.id));
+  res.json({
+    data: {
+      item: item[0],
+      history: history.map((row) => ({
+        ...row,
+        createdAt: row.createdAt.toISOString(),
+      })),
+    },
+  });
+});
+
+router.patch("/crm-stock/items/:id/price", async (req, res) => {
+  if (!isLeadership(req.user?.role)) {
+    return res.status(403).json({ error: "Only Admins and Supervisors can adjust CRM catalog prices." });
+  }
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) {
+    return res.status(400).json({ error: "Invalid CRM stock item." });
+  }
+  const parsed = crmStockPriceSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: "Enter a valid selling price or price status and a reason for the change.",
+      details: parsed.error.issues,
+    });
+  }
+
+  const result = await db.transaction(async (tx) => {
+    const [item] = await tx.select({
+      id: salesCrmStockItemsTable.id,
+      isDiscontinued: salesCrmStockItemsTable.isDiscontinued,
+      unitPriceExclVat: salesCrmStockItemsTable.unitPriceExclVat,
+      priceStatus: salesCrmStockItemsTable.priceStatus,
+    }).from(salesCrmStockItemsTable)
+      .where(eq(salesCrmStockItemsTable.id, id))
+      .for("update")
+      .limit(1);
+    if (!item) return { error: "not_found" as const };
+    if (item.isDiscontinued) return { error: "discontinued" as const };
+    if (
+      item.priceStatus === parsed.data.priceStatus
+      && item.unitPriceExclVat === parsed.data.unitPriceExclVat
+    ) {
+      return { error: "unchanged" as const };
+    }
+
+    const [updated] = await tx.update(salesCrmStockItemsTable)
+      .set({
+        unitPriceExclVat: parsed.data.unitPriceExclVat,
+        priceStatus: parsed.data.priceStatus,
+        updatedAt: new Date(),
+      })
+      .where(eq(salesCrmStockItemsTable.id, id))
+      .returning();
+
+    await tx.insert(salesCrmStockPriceHistoryTable).values({
+      stockItemId: id,
+      previousUnitPriceExclVat: item.unitPriceExclVat,
+      previousPriceStatus: item.priceStatus,
+      newUnitPriceExclVat: parsed.data.unitPriceExclVat,
+      newPriceStatus: parsed.data.priceStatus,
+      reason: parsed.data.reason,
+      recordedByUserId: actorId(req),
+    });
+    return { data: updated };
+  });
+
+  if ("error" in result) {
+    if (result.error === "not_found") return res.status(404).json({ error: "CRM stock item not found." });
+    if (result.error === "discontinued") return res.status(400).json({ error: "Discontinued catalog items cannot be repriced." });
+    return res.status(409).json({ error: "The submitted price is already current." });
+  }
+  return res.json({ data: result.data });
+});
+
 router.post("/crm-stock/items/:id/adjust", async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: "Invalid CRM stock item." });
@@ -944,6 +1057,14 @@ router.post("/crm-stock/items/:id/adjust", async (req, res) => {
 });
 
 router.get("/leads", async (req, res) => {
+  if (req.query.summary === "true") {
+    const [activeCount] = await db.select({ count: count() }).from(salesLeadsTable).where(and(
+      eq(salesLeadsTable.isArchived, false),
+      inArray(salesLeadsTable.status, ["new", "contacted", "qualified"]),
+      req.isSalesperson && req.agent ? eq(salesLeadsTable.ownerAgentId, req.agent.id) : undefined,
+    ));
+    return res.json({ count: Number(activeCount?.count ?? 0) });
+  }
   const includeArchived = req.query.includeArchived === "true";
   if (includeArchived && !isLeadership(req.user?.role)) {
     return res.status(403).json({ error: "Archived leads are not available to this account." });
@@ -951,6 +1072,18 @@ router.get("/leads", async (req, res) => {
   const status = typeof req.query.status === "string" ? req.query.status : undefined;
   if (status && !["new", "contacted", "qualified", "disqualified", "converted"].includes(status)) {
     return res.status(400).json({ error: "Choose a valid lead status." });
+  }
+  const sortBy = typeof req.query.sortBy === "string" ? req.query.sortBy : "updatedAt";
+  const sortDir = typeof req.query.sortDir === "string" ? req.query.sortDir : "desc";
+  const limit = req.query.limit === undefined ? 500 : Number(req.query.limit);
+  if (!["createdAt", "updatedAt"].includes(sortBy)) {
+    return res.status(400).json({ error: "sortBy must be createdAt or updatedAt." });
+  }
+  if (!["asc", "desc"].includes(sortDir)) {
+    return res.status(400).json({ error: "sortDir must be asc or desc." });
+  }
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+    return res.status(400).json({ error: "limit must be between 1 and 500." });
   }
   const search = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 120) : "";
   const rows = await db.select().from(salesLeadsTable).where(and(
@@ -964,7 +1097,11 @@ router.get("/leads", async (req, res) => {
       ilike(salesLeadsTable.cellphone, `%${search}%`),
       ilike(salesLeadsTable.landline, `%${search}%`),
     ) : undefined,
-  )).orderBy(desc(salesLeadsTable.updatedAt)).limit(500);
+  )).orderBy(
+    sortBy === "createdAt"
+      ? sortDir === "asc" ? asc(salesLeadsTable.createdAt) : desc(salesLeadsTable.createdAt)
+      : sortDir === "asc" ? asc(salesLeadsTable.updatedAt) : desc(salesLeadsTable.updatedAt),
+  ).limit(limit);
   res.json({ data: await serializeLeads(rows) });
 });
 

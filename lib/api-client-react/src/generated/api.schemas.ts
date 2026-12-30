@@ -825,6 +825,29 @@ export interface SlaHealth {
   total: number;
 }
 
+export type SalesCrmStockPriceInputPriceStatus = typeof SalesCrmStockPriceInputPriceStatus[keyof typeof SalesCrmStockPriceInputPriceStatus];
+
+
+export const SalesCrmStockPriceInputPriceStatus = {
+  fixed: 'fixed',
+  on_request: 'on_request',
+  not_listed: 'not_listed',
+} as const;
+
+export interface SalesCrmStockPriceInput {
+  priceStatus: SalesCrmStockPriceInputPriceStatus;
+  /**
+     * @minimum 0
+     * @nullable
+     */
+  unitPriceExclVat?: number | null;
+  /**
+     * @minLength 1
+     * @maxLength 500
+     */
+  reason: string;
+}
+
 export interface ReportPivotTrackingNotes {
   agentWorkTime: string;
   assignmentTime: string;

@@ -54,6 +54,8 @@ export * from './reportPivotDataRowsItem';
 export * from './reportPivotTrackingNotes';
 export * from './reportTicketDetails';
 export * from './reportTicketDetailsRowsItem';
+export * from './salesCrmStockPriceInput';
+export * from './salesCrmStockPriceInputPriceStatus';
 export * from './slaHealth';
 export * from './slaPolicy';
 export * from './slaPolicyInput';

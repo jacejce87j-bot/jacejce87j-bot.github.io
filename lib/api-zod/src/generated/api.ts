@@ -1566,6 +1566,50 @@ export const GetSlaHealthResponse = zod.object({
 
 
 /**
+ * @summary Get SalesDesk access context
+ */
+export const GetSalesAccessResponse = zod.unknown()
+
+
+/**
+ * @summary List SalesDesk CRM stock catalog
+ */
+export const GetSalesCrmStockResponse = zod.unknown()
+
+
+/**
+ * @summary Update a Sales CRM stock selling price
+ */
+export const UpdateSalesCrmStockPriceParams = zod.object({
+  "id": zod.coerce.number().int()
+})
+
+export const updateSalesCrmStockPriceBodyUnitPriceExclVatMin = 0;
+
+export const updateSalesCrmStockPriceBodyReasonMax = 500;
+
+
+
+export const UpdateSalesCrmStockPriceBody = zod.object({
+  "priceStatus": zod.enum(['fixed', 'on_request', 'not_listed']),
+  "unitPriceExclVat": zod.number().min(updateSalesCrmStockPriceBodyUnitPriceExclVatMin).nullish(),
+  "reason": zod.string().min(1).max(updateSalesCrmStockPriceBodyReasonMax)
+})
+
+export const UpdateSalesCrmStockPriceResponse = zod.unknown()
+
+
+/**
+ * @summary Get Sales CRM stock price history
+ */
+export const GetSalesCrmStockPriceHistoryParams = zod.object({
+  "id": zod.coerce.number().int()
+})
+
+export const GetSalesCrmStockPriceHistoryResponse = zod.unknown()
+
+
+/**
  * @summary Get report-builder pivot data
  */
 export const GetReportPivotDataQueryParams = zod.object({

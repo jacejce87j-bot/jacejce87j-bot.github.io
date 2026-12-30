@@ -52,6 +52,7 @@ import type {
   OrganizationUpdate,
   ReportPivotData,
   ReportTicketDetails,
+  SalesCrmStockPriceInput,
   SlaHealth,
   SlaPolicy,
   SlaPolicyInput,
@@ -2876,6 +2877,309 @@ export function useGetSlaHealth<TData = Awaited<ReturnType<typeof getSlaHealth>>
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
   const queryOptions = getGetSlaHealthQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetSalesAccessUrl = () => {
+
+
+
+
+  return `/api/sales/access`
+}
+
+/**
+ * @summary Get SalesDesk access context
+ */
+export const getSalesAccess = async ( options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getGetSalesAccessUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetSalesAccessQueryKey = () => {
+    return [
+    `/api/sales/access`
+    ] as const;
+    }
+
+
+export const getGetSalesAccessQueryOptions = <TData = Awaited<ReturnType<typeof getSalesAccess>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSalesAccess>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetSalesAccessQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSalesAccess>>> = ({ signal }) => getSalesAccess({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSalesAccess>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetSalesAccessQueryResult = NonNullable<Awaited<ReturnType<typeof getSalesAccess>>>
+export type GetSalesAccessQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Get SalesDesk access context
+ */
+
+export function useGetSalesAccess<TData = Awaited<ReturnType<typeof getSalesAccess>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSalesAccess>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetSalesAccessQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetSalesCrmStockUrl = () => {
+
+
+
+
+  return `/api/sales/crm-stock`
+}
+
+/**
+ * @summary List SalesDesk CRM stock catalog
+ */
+export const getSalesCrmStock = async ( options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getGetSalesCrmStockUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetSalesCrmStockQueryKey = () => {
+    return [
+    `/api/sales/crm-stock`
+    ] as const;
+    }
+
+
+export const getGetSalesCrmStockQueryOptions = <TData = Awaited<ReturnType<typeof getSalesCrmStock>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSalesCrmStock>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetSalesCrmStockQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSalesCrmStock>>> = ({ signal }) => getSalesCrmStock({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSalesCrmStock>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetSalesCrmStockQueryResult = NonNullable<Awaited<ReturnType<typeof getSalesCrmStock>>>
+export type GetSalesCrmStockQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary List SalesDesk CRM stock catalog
+ */
+
+export function useGetSalesCrmStock<TData = Awaited<ReturnType<typeof getSalesCrmStock>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSalesCrmStock>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetSalesCrmStockQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getUpdateSalesCrmStockPriceUrl = (id: number,) => {
+
+
+
+
+  return `/api/sales/crm-stock/items/${id}/price`
+}
+
+/**
+ * @summary Update a Sales CRM stock selling price
+ */
+export const updateSalesCrmStockPrice = async (id: number,
+    salesCrmStockPriceInput: SalesCrmStockPriceInput, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getUpdateSalesCrmStockPriceUrl(id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(salesCrmStockPriceInput)
+  }
+);}
+
+
+
+
+
+export const getUpdateSalesCrmStockPriceMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateSalesCrmStockPrice>>, TError,{id: number;data: BodyType<SalesCrmStockPriceInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateSalesCrmStockPrice>>, TError,{id: number;data: BodyType<SalesCrmStockPriceInput>}, TContext> => {
+
+const mutationKey = ['updateSalesCrmStockPrice'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateSalesCrmStockPrice>>, {id: number;data: BodyType<SalesCrmStockPriceInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  updateSalesCrmStockPrice(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateSalesCrmStockPriceMutationResult = NonNullable<Awaited<ReturnType<typeof updateSalesCrmStockPrice>>>
+    export type UpdateSalesCrmStockPriceMutationBody = BodyType<SalesCrmStockPriceInput>
+    export type UpdateSalesCrmStockPriceMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Update a Sales CRM stock selling price
+ */
+export const useUpdateSalesCrmStockPrice = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateSalesCrmStockPrice>>, TError,{id: number;data: BodyType<SalesCrmStockPriceInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateSalesCrmStockPrice>>,
+        TError,
+        {id: number;data: BodyType<SalesCrmStockPriceInput>},
+        TContext
+      > => {
+      return useMutation(getUpdateSalesCrmStockPriceMutationOptions(options));
+    }
+
+export const getGetSalesCrmStockPriceHistoryUrl = (id: number,) => {
+
+
+
+
+  return `/api/sales/crm-stock/items/${id}/price-history`
+}
+
+/**
+ * @summary Get Sales CRM stock price history
+ */
+export const getSalesCrmStockPriceHistory = async (id: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getGetSalesCrmStockPriceHistoryUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetSalesCrmStockPriceHistoryQueryKey = (id: number,) => {
+    return [
+    `/api/sales/crm-stock/items/${id}/price-history`
+    ] as const;
+    }
+
+
+export const getGetSalesCrmStockPriceHistoryQueryOptions = <TData = Awaited<ReturnType<typeof getSalesCrmStockPriceHistory>>, TError = ErrorType<unknown>>(id: number, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSalesCrmStockPriceHistory>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetSalesCrmStockPriceHistoryQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSalesCrmStockPriceHistory>>> = ({ signal }) => getSalesCrmStockPriceHistory(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSalesCrmStockPriceHistory>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetSalesCrmStockPriceHistoryQueryResult = NonNullable<Awaited<ReturnType<typeof getSalesCrmStockPriceHistory>>>
+export type GetSalesCrmStockPriceHistoryQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Get Sales CRM stock price history
+ */
+
+export function useGetSalesCrmStockPriceHistory<TData = Awaited<ReturnType<typeof getSalesCrmStockPriceHistory>>, TError = ErrorType<unknown>>(
+ id: number, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSalesCrmStockPriceHistory>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetSalesCrmStockPriceHistoryQueryOptions(id,options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 

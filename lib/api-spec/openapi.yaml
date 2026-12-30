@@ -25,6 +25,8 @@ tags:
     description: Dashboard and analytics operations
   - name: reports
     description: Report-builder and ticket-detail operations
+  - name: sales
+    description: SalesDesk CRM operations
   - name: Auth
     description: Browser authentication endpoints
   - name: settings
@@ -815,6 +817,60 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SlaHealth"
+
+  /sales/access:
+    get:
+      operationId: getSalesAccess
+      tags: [sales]
+      summary: Get SalesDesk access context
+      responses:
+        "200":
+          description: Sales access context
+
+  /sales/crm-stock:
+    get:
+      operationId: getSalesCrmStock
+      tags: [sales]
+      summary: List SalesDesk CRM stock catalog
+      responses:
+        "200":
+          description: Sales CRM stock items
+
+  /sales/crm-stock/items/{id}/price:
+    patch:
+      operationId: updateSalesCrmStockPrice
+      tags: [sales]
+      summary: Update a Sales CRM stock selling price
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SalesCrmStockPriceInput"
+      responses:
+        "200":
+          description: Updated stock item
+
+  /sales/crm-stock/items/{id}/price-history:
+    get:
+      operationId: getSalesCrmStockPriceHistory
+      tags: [sales]
+      summary: Get Sales CRM stock price history
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Stock item price history
 
   /reports/pivot-data:
     get:
@@ -1982,6 +2038,21 @@ components:
           type: integer
         total:
           type: integer
+
+    SalesCrmStockPriceInput:
+      type: object
+      required: [priceStatus, reason]
+      properties:
+        priceStatus:
+          type: string
+          enum: [fixed, on_request, not_listed]
+        unitPriceExclVat:
+          type: ["number", "null"]
+          minimum: 0
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
 
     ReportPivotTrackingNotes:
       type: object

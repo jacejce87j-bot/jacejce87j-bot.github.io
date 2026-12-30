@@ -73,6 +73,7 @@ type ManagerWorkflow = {
   contactName: string | null;
   serviceType: string;
   stage: string;
+  softwareStatus: string | null;
   lastJobCard: {
     id: number;
     cardNumber: number;
@@ -861,6 +862,9 @@ export default function JobCardsScreen() {
                 </View>
                 <Text style={[styles.cardText, { color: colors.foreground }]}>
                   {workflow.serviceType.replace(/_/g, " ")}
+                  {workflow.softwareStatus
+                    ? ` · Software ${workflow.softwareStatus.replace(/_/g, " ")}`
+                    : ""}
                 </Text>
                 <Text style={[styles.helper, labelColor]}>
                   {jobCard

@@ -138,8 +138,15 @@ export function AppLayout({ children }: LayoutProps) {
   const { user } = useSupportUser();
   const isSalesAccount = user?.role === "agent" && user.isSalesperson;
   const canAccessSales = isSalesAccount || user?.role === "admin" || user?.role === "supervisor";
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches,
+  );
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
-    () => localStorage.getItem("supportdesk_sidebar_collapsed") === "true",
+    () =>
+      typeof window !== "undefined"
+        && window.matchMedia("(max-width: 767px)").matches
+        ? true
+        : localStorage.getItem("supportdesk_sidebar_collapsed") === "true",
   );
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(
     () => readCollapsedGroups(user?.id),
@@ -147,8 +154,25 @@ export function AppLayout({ children }: LayoutProps) {
   const [groupPreferencesUserId, setGroupPreferencesUserId] = useState(user?.id);
 
   useEffect(() => {
-    localStorage.setItem("supportdesk_sidebar_collapsed", String(sidebarCollapsed));
-  }, [sidebarCollapsed]);
+    const media = window.matchMedia("(max-width: 767px)");
+    const syncViewport = (event: MediaQueryList | MediaQueryListEvent) => {
+      setIsMobile(event.matches);
+      if (event.matches) {
+        setSidebarCollapsed(true);
+      } else {
+        setSidebarCollapsed(localStorage.getItem("supportdesk_sidebar_collapsed") === "true");
+      }
+    };
+    syncViewport(media);
+    media.addEventListener("change", syncViewport);
+    return () => media.removeEventListener("change", syncViewport);
+  }, []);
+
+  useEffect(() => {
+    if (!isMobile) {
+      localStorage.setItem("supportdesk_sidebar_collapsed", String(sidebarCollapsed));
+    }
+  }, [isMobile, sidebarCollapsed]);
 
   useEffect(() => {
     setCollapsedGroups(readCollapsedGroups(user?.id));
@@ -251,9 +275,18 @@ export function AppLayout({ children }: LayoutProps) {
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">
+      {isMobile && !sidebarCollapsed ? (
+        <button
+          type="button"
+          aria-label="Close navigation"
+          onClick={() => setSidebarCollapsed(true)}
+          className="fixed inset-0 z-40 bg-black/40"
+        />
+      ) : null}
       <nav
         className={cn(
           "border-r border-border bg-sidebar flex-shrink-0 flex flex-col",
+          isMobile ? "fixed inset-y-0 left-0 z-50" : "relative",
           sidebarCollapsed ? "w-16" : "w-64",
         )}
       >

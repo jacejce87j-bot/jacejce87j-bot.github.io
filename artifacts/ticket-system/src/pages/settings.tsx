@@ -222,7 +222,7 @@ export default function Settings() {
         </div>
 
         <Card>
-          <CardHeader><CardTitle>Ticket routing</CardTitle><CardDescription>Assign new unassigned tickets to the configured on-call agent.</CardDescription></CardHeader>
+          <CardHeader><CardTitle>Ticket Routing</CardTitle><CardDescription>Assign new unassigned tickets to the configured on-call agent.</CardDescription></CardHeader>
           <CardContent className="space-y-3">
             {!isAdmin ? <p className="text-sm text-muted-foreground">Only administrators can change routing settings.</p> : (
               <div className="flex flex-wrap items-end gap-3">
@@ -271,7 +271,7 @@ export default function Settings() {
               <>
                 <div className="rounded-lg border bg-muted/20 p-4">
                   <div className="mb-3 flex items-center justify-between">
-                    <h3 className="font-medium">{editingId ? "Edit policy" : "Add policy"}</h3>
+                    <h3 className="font-medium">{editingId ? "Edit Policy" : "Add Policy"}</h3>
                     {editingId && <Button variant="ghost" size="sm" onClick={() => { setEditingId(null); setForm({ name: "", priority: "normal", firstResponseMinutes: "60", resolutionMinutes: "1440" }); }}>Cancel edit</Button>}
                   </div>
                   <div className="grid gap-3 md:grid-cols-4">
@@ -313,7 +313,7 @@ export default function Settings() {
               <>
                 <div className="rounded-lg border bg-muted/20 p-4">
                   <div className="mb-3 flex items-center justify-between">
-                    <h3 className="font-medium">{editingTemplateId ? "Edit template" : "Add template"}</h3>
+                    <h3 className="font-medium">{editingTemplateId ? "Edit Template" : "Add Template"}</h3>
                     {editingTemplateId && <Button variant="ghost" size="sm" onClick={resetTemplateForm}>Cancel edit</Button>}
                   </div>
                   <div className="grid gap-3">
@@ -390,7 +390,7 @@ export default function Settings() {
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle>Ticket macros</CardTitle>
+            <CardTitle>Ticket Macros</CardTitle>
             <CardDescription>Create reusable replies for descriptions, public replies, and internal notes.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">

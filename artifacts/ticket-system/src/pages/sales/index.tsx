@@ -67,6 +67,7 @@ type CrmStockItem = {
   currency: string;
   isDiscontinued: boolean;
 };
+type CrmPriceStatus = CrmStockItem["priceStatus"];
 type StockAllocationDraft = { stockItemId: string; quantity: string };
 type PipelineStage = {
   id: number;
@@ -222,6 +223,7 @@ type Lead = {
   activityCount: number;
   lastActivityAt: string | null;
 };
+const leadStatuses = ["new", "contacted", "qualified", "disqualified", "converted"] as const;
 type LeadActivity = {
   id: number;
   activityType: string;
@@ -441,6 +443,10 @@ export default function SalesDesk() {
     notes: "",
   });
   const [leadSearch, setLeadSearch] = useState("");
+  const [leadStatusFilter, setLeadStatusFilter] = useState(() => {
+    const status = new URLSearchParams(window.location.search).get("status");
+    return leadStatuses.find((candidate) => candidate === status) ?? "all";
+  });
   const [dealForm, setDealForm] = useState({ organizationId: "", customerLeadCompanyId: "", ownerAgentId: "", title: "", label: "New", stageId: "", vehicleCount: "", stockAllocations: [] as StockAllocationDraft[], value: "0", expectedCloseDate: "" });
   const [leadForm, setLeadForm] = useState({ name: "", email: "", cellphone: "", landline: "", company: "", source: "", vehicleCountEstimate: "", notes: "", ownerAgentId: "" });
   const [leadActivityForm, setLeadActivityForm] = useState({ activityType: "call", subject: "", notes: "" });
@@ -470,6 +476,31 @@ export default function SalesDesk() {
   const [mailAccountForm, setMailAccountForm] = useState({ emailAddress: "", smtpUsername: "", smtpPassword: "", imapUsername: "", imapPassword: "" });
   const [stockAdjustItem, setStockAdjustItem] = useState<CrmStockItem | null>(null);
   const [stockAdjustForm, setStockAdjustForm] = useState({ quantityDelta: "", reason: "" });
+  const [stockPriceItem, setStockPriceItem] = useState<CrmStockItem | null>(null);
+  const [stockPriceForm, setStockPriceForm] = useState<{
+    priceStatus: CrmPriceStatus;
+    unitPriceExclVat: string;
+    reason: string;
+  }>({ priceStatus: "fixed", unitPriceExclVat: "", reason: "" });
+
+  useEffect(() => {
+    if (section !== "leads") return;
+    const status = new URLSearchParams(window.location.search).get("status");
+    setLeadStatusFilter(leadStatuses.find((candidate) => candidate === status) ?? "all");
+  }, [location, section]);
+
+  useEffect(() => {
+    if (section !== "leads") return;
+    const params = new URLSearchParams(window.location.search);
+    params.delete("status");
+    if (leadStatusFilter !== "all") params.set("status", leadStatusFilter);
+    const query = params.toString();
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`,
+    );
+  }, [leadStatusFilter, section]);
 
   const optionsQuery = useQuery({
     queryKey: ["/api/sales/options"],
@@ -488,8 +519,14 @@ export default function SalesDesk() {
     queryFn: () => request<{ data: Deal[] }>(`/api/sales/deals${includeArchived ? "?includeArchived=true" : ""}`),
   });
   const leadsQuery = useQuery({
-    queryKey: ["/api/sales/leads", leadSearch],
-    queryFn: () => request<{ data: Lead[] }>(`/api/sales/leads${leadSearch ? `?q=${encodeURIComponent(leadSearch)}` : ""}`),
+    queryKey: ["/api/sales/leads", leadSearch, section === "leads" ? leadStatusFilter : "all"],
+    queryFn: () => {
+      const params = new URLSearchParams();
+      if (leadSearch) params.set("q", leadSearch);
+      if (section === "leads" && leadStatusFilter !== "all") params.set("status", leadStatusFilter);
+      const query = params.toString();
+      return request<{ data: Lead[] }>(`/api/sales/leads${query ? `?${query}` : ""}`);
+    },
   });
   const activitiesQuery = useQuery({
     queryKey: ["/api/sales/activities"],
@@ -778,6 +815,38 @@ export default function SalesDesk() {
       onSuccess: () => {
         setStockAdjustItem(null);
         setStockAdjustForm({ quantityDelta: "", reason: "" });
+      },
+    });
+  };
+
+  const updateCrmStockPrice = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!stockPriceItem || !stockPriceForm.reason.trim()) return;
+    let unitPriceExclVat: number | null = null;
+    if (stockPriceForm.priceStatus === "fixed") {
+      const amount = Number(stockPriceForm.unitPriceExclVat);
+      if (
+        !stockPriceForm.unitPriceExclVat
+        || !Number.isFinite(amount)
+        || amount < 0
+        || Math.abs(amount * 100 - Math.round(amount * 100)) >= 0.000001
+      ) return;
+      unitPriceExclVat = amount;
+    }
+
+    mutation.mutate({
+      path: `/api/sales/crm-stock/items/${stockPriceItem.id}/price`,
+      method: "PATCH",
+      data: {
+        priceStatus: stockPriceForm.priceStatus,
+        unitPriceExclVat,
+        reason: stockPriceForm.reason.trim(),
+      },
+      successTitle: "Selling price updated",
+    }, {
+      onSuccess: () => {
+        setStockPriceItem(null);
+        setStockPriceForm({ priceStatus: "fixed", unitPriceExclVat: "", reason: "" });
       },
     });
   };
@@ -1134,7 +1203,7 @@ export default function SalesDesk() {
 
   const downloadImportTemplate = () => {
     const sheet = XLSX.utils.json_to_sheet([
-      { title: "Example opportunity", organization: "Existing organization name", label: "New", vehicleCount: 1, stockRequirements: "SKU-001 x 2; SKU-002 x 1", value: 1000, expectedCloseDate: "2027-01-31", ownerAgentId: "" },
+      { title: "Example opportunity", organization: "Existing organisation name", label: "New", vehicleCount: 1, stockRequirements: "SKU-001 x 2; SKU-002 x 1", value: 1000, expectedCloseDate: "2027-01-31", ownerAgentId: "" },
     ]);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, sheet, "Deals");
@@ -1390,8 +1459,8 @@ export default function SalesDesk() {
             <div className="grid gap-6 xl:grid-cols-3">
               <Card>
                 <CardHeader className="flex flex-row items-center justify-between gap-3">
-                  <CardTitle>Recent leads</CardTitle>
-                  <Link href="/sales/leads" className="text-sm font-medium text-primary hover:underline">View all</Link>
+                  <CardTitle>Recent Leads</CardTitle>
+                  <Link href="/sales/leads" className="text-sm font-medium text-link hover:underline">View All</Link>
                 </CardHeader>
                 <CardContent className="space-y-3">
                   {leads.slice(0, 5).map((lead) => (
@@ -1411,14 +1480,14 @@ export default function SalesDesk() {
                 </CardContent>
               </Card>
               <Card>
-                <CardHeader><CardTitle>Recent deals</CardTitle></CardHeader>
+                <CardHeader><CardTitle>Recent Deals</CardTitle></CardHeader>
                 <CardContent className="space-y-3">
                   {deals.slice(0, 5).map((deal) => <DealSummary key={deal.id} deal={deal} />)}
                   {!deals.length && <Empty>No deals yet. Create one from the pipeline.</Empty>}
                 </CardContent>
               </Card>
               <Card>
-                <CardHeader><CardTitle>Upcoming follow-ups</CardTitle></CardHeader>
+                <CardHeader><CardTitle>Upcoming Follow-Ups</CardTitle></CardHeader>
                 <CardContent className="space-y-3">
                   {activities.filter((activity) => activity.nextStepDueAt).slice(0, 6).map((activity) => (
                     <div className="flex items-start justify-between gap-3 border-b pb-3 last:border-0" key={activity.id}>
@@ -1573,8 +1642,8 @@ export default function SalesDesk() {
               <CardContent>
                 <form className="grid gap-4 md:grid-cols-2 xl:grid-cols-6" onSubmit={createDeal}>
                   <div className="space-y-2 xl:col-span-2"><Label>Deal title</Label><Input required value={dealForm.title} onChange={(event) => setDealForm({ ...dealForm, title: event.target.value })} /></div>
-                  <div className="space-y-2"><Label>Existing Customers</Label><Select value={dealForm.organizationId} onValueChange={(value) => setDealForm({ ...dealForm, organizationId: value, customerLeadCompanyId: "" })}><SelectTrigger><SelectValue placeholder="Choose organisation" /></SelectTrigger><SelectContent>{options?.organizations.map((org) => <SelectItem key={org.id} value={String(org.id)}>{org.name}</SelectItem>)}</SelectContent></Select></div>
-                  <div className="space-y-2"><Label>Customer Leads</Label><Select value={dealForm.customerLeadCompanyId} onValueChange={(value) => setDealForm({ ...dealForm, customerLeadCompanyId: value, organizationId: "" })}><SelectTrigger><SelectValue placeholder="Choose prospect company" /></SelectTrigger><SelectContent>{options?.customerLeadCompanies.map((company) => <SelectItem key={company.id} value={String(company.id)}>{company.name}</SelectItem>)}</SelectContent></Select></div>
+                  <div className="space-y-2"><Label>Existing Customers</Label><Select value={dealForm.organizationId} onValueChange={(value) => setDealForm({ ...dealForm, organizationId: value, customerLeadCompanyId: "" })}><SelectTrigger><SelectValue placeholder="Choose Organisation" /></SelectTrigger><SelectContent>{options?.organizations.map((org) => <SelectItem key={org.id} value={String(org.id)}>{org.name}</SelectItem>)}</SelectContent></Select></div>
+                  <div className="space-y-2"><Label>Customer Leads</Label><Select value={dealForm.customerLeadCompanyId} onValueChange={(value) => setDealForm({ ...dealForm, customerLeadCompanyId: value, organizationId: "" })}><SelectTrigger><SelectValue placeholder="Choose Prospect Company" /></SelectTrigger><SelectContent>{options?.customerLeadCompanies.map((company) => <SelectItem key={company.id} value={String(company.id)}>{company.name}</SelectItem>)}</SelectContent></Select></div>
                   <div className="space-y-2"><Label>Pipeline</Label><Select value={selectedPipeline ? String(selectedPipeline.id) : ""} onValueChange={(value) => { setSelectedPipelineId(value); setDealForm({ ...dealForm, stageId: "" }); }}><SelectTrigger><SelectValue placeholder="Choose pipeline" /></SelectTrigger><SelectContent>{pipelines.filter((pipeline) => !pipeline.isArchived).map((pipeline) => <SelectItem key={pipeline.id} value={String(pipeline.id)}>{pipeline.name}</SelectItem>)}</SelectContent></Select></div>
                   <div className="space-y-2"><Label>Pipeline stage</Label><Select value={dealForm.stageId || String(pipelineStages.find((stage) => stage.stageKind === "active")?.id ?? "")} onValueChange={(stageId) => setDealForm({ ...dealForm, stageId })}><SelectTrigger><SelectValue placeholder="Choose active stage" /></SelectTrigger><SelectContent>{pipelineStages.filter((stage) => stage.stageKind === "active").map((stage) => <SelectItem key={stage.id} value={String(stage.id)}>{stage.name} · {stage.probability}%</SelectItem>)}</SelectContent></Select><p className="text-xs text-muted-foreground">Probability: {pipelineStages.find((stage) => stage.id === Number(dealForm.stageId))?.probability ?? pipelineStages.find((stage) => stage.stageKind === "active")?.probability ?? 0}% (set by stage)</p></div>
                   <div className="space-y-2"><Label>Label</Label><Select value={dealForm.label} onValueChange={(label) => setDealForm({ ...dealForm, label })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="New">New</SelectItem><SelectItem value="Warm Lead">Warm Lead</SelectItem><SelectItem value="Hot">Hot</SelectItem></SelectContent></Select></div>
@@ -1612,6 +1681,13 @@ export default function SalesDesk() {
                 <div><CardTitle>Leads Inbox</CardTitle><p className="mt-1 text-sm text-muted-foreground">Prospects stay separate from customers until a linked deal is Won.</p></div>
                 <div className="flex items-center gap-2">
                   <div className="relative"><Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" /><Input className="pl-8" placeholder="Search leads" value={leadSearch} onChange={(event) => setLeadSearch(event.target.value)} /></div>
+                  <Select value={leadStatusFilter} onValueChange={(value) => setLeadStatusFilter(leadStatuses.find((status) => status === value) ?? "all")}>
+                    <SelectTrigger className="w-48" aria-label="Filter Leads by Status"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All Lead Statuses</SelectItem>
+                        {leadStatuses.map((status) => <SelectItem key={status} value={status}>{status}</SelectItem>)}
+                      </SelectContent>
+                  </Select>
                   <Button type="button" onClick={() => setLeadFormOpen(true)}><Plus className="mr-2 h-4 w-4" /> Add Lead</Button>
                 </div>
               </CardHeader>
@@ -1635,7 +1711,7 @@ export default function SalesDesk() {
                     <Button type="button" variant="outline" onClick={() => setSelectedLead(lead)}>Open lead</Button>
                   </div>
                 ))}
-                {!leads.length && <Empty>No leads yet.</Empty>}
+                {!leads.length && <Empty>No Leads match these filters.</Empty>}
               </CardContent>
             </Card>
           </div>
@@ -1646,7 +1722,7 @@ export default function SalesDesk() {
             <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
               <CardTitle>Deals</CardTitle>
               <div className="flex flex-wrap items-center gap-2">
-                <Input placeholder="Search title or organization" value={dealSearch} onChange={(event) => setDealSearch(event.target.value)} />
+                <Input placeholder="Search Title or Organisation" value={dealSearch} onChange={(event) => setDealSearch(event.target.value)} />
                 <Button type="button" variant="outline" size="sm" onClick={exportDeals}><Download className="mr-2 h-4 w-4" /> Export</Button>
                 <Button type="button" variant="outline" size="sm" onClick={() => { setImportOpen(true); setImportRows([]); setImportValidation(null); }}><Upload className="mr-2 h-4 w-4" /> Import</Button>
                 <Button type="button" variant="outline" size="sm" disabled={!selectedDealIds.length} onClick={() => setBulkEditOpen((open) => !open)}>Bulk edit ({selectedDealIds.length})</Button>
@@ -1669,7 +1745,7 @@ export default function SalesDesk() {
                 <thead>
                   <tr className="border-b text-muted-foreground">
                     <th className="p-2"><input type="checkbox" aria-label="Select all visible deals" checked={dealListRows.length > 0 && dealListRows.every((deal) => selectedDealIds.includes(deal.id))} onChange={(event) => setSelectedDealIds(event.target.checked ? dealListRows.map((deal) => deal.id) : [])} /></th>
-                    <th className="p-2">Deal</th><th className="p-2">Organization</th><th className="p-2">Vehicles</th><th className="p-2">Pipeline / stage</th><th className="p-2">Value</th><th className="p-2">Owner</th><th className="p-2">Expected close</th>
+                    <th className="p-2">Deal</th><th className="p-2">Organisation</th><th className="p-2">Vehicles</th><th className="p-2">Pipeline / Stage</th><th className="p-2">Value</th><th className="p-2">Owner</th><th className="p-2">Expected Close</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1691,7 +1767,7 @@ export default function SalesDesk() {
           <div className="space-y-6">
             <Card>
               <CardHeader>
-                <CardTitle>CRM stock & price list</CardTitle>
+                <CardTitle>CRM Stock &amp; Price List</CardTitle>
                 <p className="text-sm text-muted-foreground">
                   Independent CRM catalog imported from the 2026 Orion price list. Existing SupportDesk stock and balances are not shared. Physical item balances start at zero; services, monthly charges, and data fees are listed for pricing only.
                 </p>
@@ -1729,12 +1805,27 @@ export default function SalesDesk() {
                               </Badge>
                             </td>
                             <td className="p-3 text-right">
-                              {item.itemType === "physical" && !item.isDiscontinued ? (
-                                <Button type="button" variant="outline" size="sm" onClick={() => {
-                                  setStockAdjustItem(item);
-                                  setStockAdjustForm({ quantityDelta: "", reason: "" });
-                                }}>Adjust</Button>
-                              ) : "—"}
+                              <div className="flex justify-end gap-2">
+                                {item.itemType === "physical" && !item.isDiscontinued ? (
+                                  <Button type="button" variant="outline" size="sm" onClick={() => {
+                                    setStockAdjustItem(item);
+                                    setStockAdjustForm({ quantityDelta: "", reason: "" });
+                                  }}>Adjust stock</Button>
+                                ) : null}
+                                {(user?.role === "admin" || user?.role === "supervisor") && !item.isDiscontinued ? (
+                                  <Button type="button" variant="outline" size="sm" onClick={() => {
+                                    setStockPriceItem(item);
+                                    setStockPriceForm({
+                                      priceStatus: item.priceStatus,
+                                      unitPriceExclVat: item.unitPriceExclVat?.toFixed(2) ?? "",
+                                      reason: "",
+                                    });
+                                  }}>Adjust price</Button>
+                                ) : null}
+                                {item.isDiscontinued || (item.itemType !== "physical" && user?.role !== "admin" && user?.role !== "supervisor")
+                                  ? "—"
+                                  : null}
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -1752,7 +1843,7 @@ export default function SalesDesk() {
             }}>
               <DialogContent>
                 <DialogHeader>
-                  <DialogTitle>Adjust CRM stock</DialogTitle>
+                  <DialogTitle>Adjust CRM Stock</DialogTitle>
                   <DialogDescription>
                     {stockAdjustItem ? `${stockAdjustItem.code} · ${stockAdjustItem.name} · current balance ${stockAdjustItem.quantityOnHand}` : ""}
                   </DialogDescription>
@@ -1788,13 +1879,101 @@ export default function SalesDesk() {
                 </form>
               </DialogContent>
             </Dialog>
+
+            <Dialog open={Boolean(stockPriceItem)} onOpenChange={(open) => {
+              if (!open) setStockPriceItem(null);
+            }}>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Adjust Selling Price</DialogTitle>
+                  <DialogDescription>
+                    {stockPriceItem
+                      ? `${stockPriceItem.code} · ${stockPriceItem.name} · current ${priceExclVat(stockPriceItem)} (excl. VAT)`
+                      : ""}
+                  </DialogDescription>
+                </DialogHeader>
+                <form className="space-y-4" onSubmit={updateCrmStockPrice}>
+                  <div className="space-y-2">
+                    <Label htmlFor="crm-stock-price-status">Price status</Label>
+                    <Select
+                      value={stockPriceForm.priceStatus}
+                      onValueChange={(value: CrmPriceStatus) => setStockPriceForm((current) => ({
+                        ...current,
+                        priceStatus: value,
+                        unitPriceExclVat: value === "fixed" ? current.unitPriceExclVat : "",
+                      }))}
+                    >
+                      <SelectTrigger id="crm-stock-price-status"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="fixed">Fixed price</SelectItem>
+                        <SelectItem value="on_request">Price on request</SelectItem>
+                        <SelectItem value="not_listed">Price not listed</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {stockPriceForm.priceStatus === "fixed" ? (
+                    <div className="space-y-2">
+                      <Label htmlFor="crm-stock-unit-price">Selling price excl. VAT (ZAR)</Label>
+                      <Input
+                        id="crm-stock-unit-price"
+                        type="number"
+                        min="0"
+                        max="9999999999.99"
+                        step="0.01"
+                        required
+                        value={stockPriceForm.unitPriceExclVat}
+                        onChange={(event) => setStockPriceForm((current) => ({
+                          ...current,
+                          unitPriceExclVat: event.target.value,
+                        }))}
+                      />
+                    </div>
+                  ) : null}
+                  <div className="space-y-2">
+                    <Label htmlFor="crm-stock-price-reason">Reason for change</Label>
+                    <Textarea
+                      id="crm-stock-price-reason"
+                      required
+                      maxLength={500}
+                      value={stockPriceForm.reason}
+                      onChange={(event) => setStockPriceForm((current) => ({
+                        ...current,
+                        reason: event.target.value,
+                      }))}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Price changes are recorded with the previous and new values and the user making the change.
+                    </p>
+                  </div>
+                  <DialogFooter>
+                    <Button type="button" variant="outline" onClick={() => setStockPriceItem(null)}>Cancel</Button>
+                    <Button
+                      type="submit"
+                      disabled={
+                        mutation.isPending
+                        || !stockPriceForm.reason.trim()
+                        || (stockPriceForm.priceStatus === "fixed"
+                          && (!stockPriceForm.unitPriceExclVat
+                            || !Number.isFinite(Number(stockPriceForm.unitPriceExclVat))
+                            || Number(stockPriceForm.unitPriceExclVat) < 0
+                            || Number(stockPriceForm.unitPriceExclVat) > 9999999999.99
+                            || Math.abs(Number(stockPriceForm.unitPriceExclVat) * 100
+                              - Math.round(Number(stockPriceForm.unitPriceExclVat) * 100)) >= 0.000001))
+                      }
+                    >
+                      Save price
+                    </Button>
+                  </DialogFooter>
+                </form>
+              </DialogContent>
+            </Dialog>
           </div>
         )}
 
         {section === "activities" && (
           <div className="grid gap-6 xl:grid-cols-[minmax(0,1.3fr)_minmax(320px,0.7fr)]">
             <Card>
-              <CardHeader><CardTitle>Activity timeline</CardTitle></CardHeader>
+              <CardHeader><CardTitle>Activity Timeline</CardTitle></CardHeader>
               <CardContent className="space-y-4">
                 {activities.map((activity) => (
                   <div key={activity.id} className="border-l-2 border-primary/30 pl-4">
@@ -1808,10 +1987,10 @@ export default function SalesDesk() {
               </CardContent>
             </Card>
             <Card>
-              <CardHeader><CardTitle>Log an activity</CardTitle></CardHeader>
+              <CardHeader><CardTitle>Log an Activity</CardTitle></CardHeader>
               <CardContent>
                 <form className="space-y-4" onSubmit={createActivity}>
-                  <div className="space-y-2"><Label>Customer</Label><Select value={activityForm.organizationId} onValueChange={(value) => setActivityForm({ ...activityForm, organizationId: value, dealId: "" })}><SelectTrigger><SelectValue placeholder="Choose organization" /></SelectTrigger><SelectContent>{options?.organizations.map((org) => <SelectItem key={org.id} value={String(org.id)}>{org.name}</SelectItem>)}</SelectContent></Select></div>
+                  <div className="space-y-2"><Label>Customer</Label><Select value={activityForm.organizationId} onValueChange={(value) => setActivityForm({ ...activityForm, organizationId: value, dealId: "" })}><SelectTrigger><SelectValue placeholder="Choose Organisation" /></SelectTrigger><SelectContent>{options?.organizations.map((org) => <SelectItem key={org.id} value={String(org.id)}>{org.name}</SelectItem>)}</SelectContent></Select></div>
                   <div className="space-y-2"><Label>Related deal (optional)</Label><Select value={activityForm.dealId || "none"} onValueChange={(value) => {
                     const selected = openDeals.find((deal) => deal.id === Number(value));
                     setActivityForm({ ...activityForm, dealId: value === "none" ? "" : value, ...(selected ? { organizationId: selected.organizationId ? String(selected.organizationId) : "" } : {}) });
@@ -1833,7 +2012,7 @@ export default function SalesDesk() {
           <div className="space-y-6">
             <Card>
               <CardHeader>
-                <CardTitle>Personal mailbox</CardTitle>
+                <CardTitle>Personal Mailbox</CardTitle>
                 <p className="text-sm text-muted-foreground">
                   Each Agent connects their own Orion mailbox. CRM Mail reads and sends as that mailbox; it does not move or delete messages in Orion webmail or Outlook.
                 </p>
@@ -1915,7 +2094,7 @@ export default function SalesDesk() {
                       <div className="mt-3 flex flex-wrap gap-2 text-xs text-muted-foreground">
                         {message.dealId && <Badge variant="secondary">Linked deal #{message.dealId}</Badge>}
                         {message.leadId && <Badge variant="secondary">Linked lead #{message.leadId}</Badge>}
-                        {message.organizationId && <Badge variant="secondary">Linked organization #{message.organizationId}</Badge>}
+                        {message.organizationId && <Badge variant="secondary">Linked Organisation #{message.organizationId}</Badge>}
                       </div>
                     </div>
                   ))}
@@ -1926,7 +2105,7 @@ export default function SalesDesk() {
 
             <Dialog open={composeOpen} onOpenChange={setComposeOpen}>
               <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
-                <DialogHeader><DialogTitle>Compose CRM email</DialogTitle><DialogDescription>Send from the configured Orion mailbox and optionally link the message to a deal, lead or organization.</DialogDescription></DialogHeader>
+                <DialogHeader><DialogTitle>Compose CRM Email</DialogTitle><DialogDescription>Send from the configured Orion mailbox and optionally link the message to a deal, lead or organisation.</DialogDescription></DialogHeader>
                 <form className="space-y-4" onSubmit={sendMail}>
                   <div className="space-y-2"><Label>To</Label><Input required placeholder="customer@example.com, another@example.com" value={mailForm.to} onChange={(event) => setMailForm({ ...mailForm, to: event.target.value })} /></div>
                   <div className="space-y-2"><Label>CC</Label><Input placeholder="Optional" value={mailForm.cc} onChange={(event) => setMailForm({ ...mailForm, cc: event.target.value })} /></div>
@@ -1934,7 +2113,7 @@ export default function SalesDesk() {
                   <div className="grid gap-3 md:grid-cols-3">
                     <div className="space-y-2"><Label>Link to deal</Label><Select value={mailForm.dealId || "none"} onValueChange={(value) => setMailForm({ ...mailForm, dealId: value === "none" ? "" : value })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">No deal</SelectItem>{openDeals.map((deal) => <SelectItem key={deal.id} value={String(deal.id)}>{deal.title}</SelectItem>)}</SelectContent></Select></div>
                     <div className="space-y-2"><Label>Link to lead</Label><Select value={mailForm.leadId || "none"} onValueChange={(value) => setMailForm({ ...mailForm, leadId: value === "none" ? "" : value })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">No lead</SelectItem>{leads.map((lead) => <SelectItem key={lead.id} value={String(lead.id)}>{lead.name}</SelectItem>)}</SelectContent></Select></div>
-                    <div className="space-y-2"><Label>Link to customer</Label><Select value={mailForm.organizationId || "none"} onValueChange={(value) => setMailForm({ ...mailForm, organizationId: value === "none" ? "" : value })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">No organization</SelectItem>{options?.organizations.map((organization) => <SelectItem key={organization.id} value={String(organization.id)}>{organization.name}</SelectItem>)}</SelectContent></Select></div>
+                    <div className="space-y-2"><Label>Link to Customer</Label><Select value={mailForm.organizationId || "none"} onValueChange={(value) => setMailForm({ ...mailForm, organizationId: value === "none" ? "" : value })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">No Organisation</SelectItem>{options?.organizations.map((organization) => <SelectItem key={organization.id} value={String(organization.id)}>{organization.name}</SelectItem>)}</SelectContent></Select></div>
                   </div>
                   <div className="space-y-2"><Label>Message</Label><Textarea rows={10} value={mailForm.textBody} onChange={(event) => setMailForm({ ...mailForm, textBody: event.target.value })} /></div>
                   {mailTemplatesQuery.data?.data.length ? (
@@ -1976,7 +2155,7 @@ export default function SalesDesk() {
                     setCalendarMonth(month);
                     setSelectedCalendarDay(`${month}-01`);
                   }}>Next</Button>
-                  <Link href="/sales/activities" className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground">Log activity</Link>
+                  <Link href="/sales/activities" className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground">Log Activity</Link>
                 </div>
               </CardHeader>
               <CardContent className="space-y-3">
@@ -2061,7 +2240,7 @@ export default function SalesDesk() {
         {section === "goals" && (
           <div className="space-y-6">
             <Card>
-              <CardHeader><CardTitle>Goal progress · {periodLabels[period]}</CardTitle></CardHeader>
+              <CardHeader><CardTitle>Goal Progress · {periodLabels[period]}</CardTitle></CardHeader>
               <CardContent className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {goals.map((goal) => (
                   <Card key={goal.id} className="border-muted-foreground/20">
@@ -2079,7 +2258,7 @@ export default function SalesDesk() {
             </Card>
             {user?.role === "admin" && (
               <Card>
-                <CardHeader><CardTitle>Set a salesperson goal</CardTitle><p className="text-sm text-muted-foreground">Goals are created by Admins only. Dates use the current period bounds returned by the API.</p></CardHeader>
+                <CardHeader><CardTitle>Set a Salesperson Goal</CardTitle><p className="text-sm text-muted-foreground">Goals are created by Admins only. Dates use the current period bounds returned by the API.</p></CardHeader>
                 <CardContent>
                   <form className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5" onSubmit={createGoal}>
                     <div className="space-y-2"><Label>Salesperson</Label><Select value={goalForm.agentId} onValueChange={(value) => setGoalForm({ ...goalForm, agentId: value })}><SelectTrigger><SelectValue placeholder="Choose salesperson" /></SelectTrigger><SelectContent>{options?.agents.map((agent) => <SelectItem key={agent.id} value={String(agent.id)}>{agent.name}</SelectItem>)}</SelectContent></Select></div>
@@ -2111,7 +2290,7 @@ export default function SalesDesk() {
             </div>
             <div className="grid gap-6 xl:grid-cols-2">
               <Card>
-                <CardHeader><CardTitle>Active pipeline by stage</CardTitle><p className="text-sm text-muted-foreground">Current open deals and probability-weighted value.</p></CardHeader>
+                <CardHeader><CardTitle>Active Pipeline by Stage</CardTitle><p className="text-sm text-muted-foreground">Current open deals and probability-weighted value.</p></CardHeader>
                 <CardContent className="space-y-4">
                   {activeReportStages.map((stage) => (
                     <div key={stage.stageId} className="space-y-1">
@@ -2128,7 +2307,7 @@ export default function SalesDesk() {
                 </CardContent>
               </Card>
               <Card>
-                <CardHeader><CardTitle>Activity mix · {periodLabels[period]}</CardTitle><p className="text-sm text-muted-foreground">{report.summary.activities} activities recorded in this period.</p></CardHeader>
+                <CardHeader><CardTitle>Activity Mix · {periodLabels[period]}</CardTitle><p className="text-sm text-muted-foreground">{report.summary.activities} activities recorded in this period.</p></CardHeader>
                 <CardContent className="space-y-4">
                   {report.activityBreakdown.map((activity) => (
                     <div key={activity.activityType} className="space-y-1">
@@ -2143,7 +2322,7 @@ export default function SalesDesk() {
               </Card>
             </div>
             <Card>
-              <CardHeader><CardTitle>Salesperson performance</CardTitle><p className="text-sm text-muted-foreground">Period totals and current open pipeline, scoped to your SalesDesk access.</p></CardHeader>
+              <CardHeader><CardTitle>Salesperson Performance</CardTitle><p className="text-sm text-muted-foreground">Period totals and current open pipeline, scoped to your SalesDesk access.</p></CardHeader>
               <CardContent className="overflow-x-auto">
                 {report.agentPerformance.length ? (
                   <table className="w-full min-w-[700px] text-left text-sm">
@@ -2170,10 +2349,10 @@ export default function SalesDesk() {
         {section === "mobile" && (
           <div className="mx-auto max-w-xl space-y-5">
             <Card>
-              <CardHeader><CardTitle>Quick activity entry</CardTitle><p className="text-sm text-muted-foreground">A compact view for logging work from a phone.</p></CardHeader>
+              <CardHeader><CardTitle>Quick Activity Entry</CardTitle><p className="text-sm text-muted-foreground">A compact view for logging work from a phone.</p></CardHeader>
               <CardContent>
                 <form className="space-y-4" onSubmit={createActivity}>
-                  <div className="space-y-2"><Label>Customer</Label><Select value={activityForm.organizationId} onValueChange={(value) => setActivityForm({ ...activityForm, organizationId: value, dealId: "" })}><SelectTrigger><SelectValue placeholder="Select customer" /></SelectTrigger><SelectContent>{options?.organizations.map((org) => <SelectItem key={org.id} value={String(org.id)}>{org.name}</SelectItem>)}</SelectContent></Select></div>
+                  <div className="space-y-2"><Label>Customer</Label><Select value={activityForm.organizationId} onValueChange={(value) => setActivityForm({ ...activityForm, organizationId: value, dealId: "" })}><SelectTrigger><SelectValue placeholder="Select Customer" /></SelectTrigger><SelectContent>{options?.organizations.map((org) => <SelectItem key={org.id} value={String(org.id)}>{org.name}</SelectItem>)}</SelectContent></Select></div>
                   <div className="space-y-2"><Label>Activity type</Label><Select value={activityForm.activityType} onValueChange={(value) => setActivityForm({ ...activityForm, activityType: value })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{["call", "meeting", "email", "whatsapp", "site_visit", "follow_up", "quote_sent"].map((item) => <SelectItem key={item} value={item}>{item.replace("_", " ")}</SelectItem>)}</SelectContent></Select></div>
                   <div className="space-y-2"><Label>Related deal (optional)</Label><Select value={activityForm.dealId || "none"} onValueChange={(value) => {
                     const selected = openDeals.find((deal) => deal.id === Number(value));
@@ -2188,7 +2367,7 @@ export default function SalesDesk() {
               </CardContent>
             </Card>
             <Card>
-              <CardHeader><CardTitle>My open deals</CardTitle></CardHeader>
+              <CardHeader><CardTitle>My Open Deals</CardTitle></CardHeader>
               <CardContent className="space-y-3">{openDeals.map((deal) => <DealSummary key={deal.id} deal={deal} />)}{!openDeals.length && <Empty>No open deals assigned.</Empty>}</CardContent>
             </Card>
           </div>
@@ -2196,7 +2375,7 @@ export default function SalesDesk() {
 
         {section === "rules" && (
           <Card>
-            <CardHeader><CardTitle>How SalesDesk access and records work</CardTitle><p className="text-sm text-muted-foreground">Rules enforced by the API; this page is an at-a-glance reference.</p></CardHeader>
+            <CardHeader><CardTitle>How SalesDesk Access and Records Work</CardTitle><p className="text-sm text-muted-foreground">Rules enforced by the API; this page is an at-a-glance reference.</p></CardHeader>
             <CardContent className="grid gap-4 md:grid-cols-2">
               <Rule title="Account access">Salesperson Agents see only Leads, Deals, activities, and goals owned by their Agent profile; creating a record does not grant visibility to records owned by someone else. Admins and Supervisors can view CRM data across all salespeople. An Admin's own sales records remain private from salesperson Agents when owned by the Admin's Agent profile.</Rule>
               <Rule title="Deal ownership">Salesperson ownership is resolved from the signed-in account. Admins and Supervisors can assign a deal to an active salesperson; creator and owner are stored separately.</Rule>
@@ -2212,7 +2391,7 @@ export default function SalesDesk() {
       <Dialog open={Boolean(reassigningDeal)} onOpenChange={(open) => { if (!open) setReassigningDeal(null); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Reassign deal owner</DialogTitle>
+            <DialogTitle>Reassign Deal Owner</DialogTitle>
             <DialogDescription>Assignment history is recorded separately from stage history.</DialogDescription>
           </DialogHeader>
           <form className="space-y-4" onSubmit={saveReassignment}>
@@ -2227,8 +2406,8 @@ export default function SalesDesk() {
           <DialogHeader><DialogTitle>History · {historyDeal?.title}</DialogTitle><DialogDescription>Stage transitions and ownership changes are kept as separate audit trails.</DialogDescription></DialogHeader>
           {historyQuery.isLoading ? <p className="py-4 text-sm text-muted-foreground">Loading history…</p> : historyQuery.error ? <p role="alert" className="text-sm text-destructive">{historyQuery.error instanceof Error ? historyQuery.error.message : "Could not load history."}</p> : (
             <div className="grid gap-6 md:grid-cols-2">
-              <div><h3 className="mb-3 font-semibold">Stage history</h3><div className="space-y-3">{historyQuery.data?.stageHistory.map((entry) => <div key={entry.id} className="border-l-2 border-primary/30 pl-3 text-sm"><p className="font-medium">{entry.fromStageName ?? (entry.fromStage ? stageLabel(entry.fromStage) : "—")} → {entry.toStageName ?? stageLabel(entry.toStage)}</p><p className="text-muted-foreground">{dateLabel(entry.changedAt)} · {entry.changedByUserId ?? "System"}</p>{entry.note && <p className="mt-1">{entry.note}</p>}</div>)}{!historyQuery.data?.stageHistory.length && <Empty>No stage changes.</Empty>}</div></div>
-              <div><h3 className="mb-3 font-semibold">Assignment history</h3><div className="space-y-3">{historyQuery.data?.assignmentHistory.map((entry) => <div key={entry.id} className="border-l-2 border-amber-400 pl-3 text-sm"><p className="font-medium">{entry.fromAgentId ?? "Unassigned"} → {options?.agents.find((agent) => agent.id === entry.toAgentId)?.name ?? `Agent ${entry.toAgentId}`}</p><p className="text-muted-foreground">{dateLabel(entry.changedAt)} · {entry.changedByUserId ?? "System"}</p>{entry.reason && <p className="mt-1">{entry.reason}</p>}</div>)}{!historyQuery.data?.assignmentHistory.length && <Empty>No assignment changes.</Empty>}</div></div>
+              <div><h3 className="mb-3 font-semibold">Stage History</h3><div className="space-y-3">{historyQuery.data?.stageHistory.map((entry) => <div key={entry.id} className="border-l-2 border-primary/30 pl-3 text-sm"><p className="font-medium">{entry.fromStageName ?? (entry.fromStage ? stageLabel(entry.fromStage) : "—")} → {entry.toStageName ?? stageLabel(entry.toStage)}</p><p className="text-muted-foreground">{dateLabel(entry.changedAt)} · {entry.changedByUserId ?? "System"}</p>{entry.note && <p className="mt-1">{entry.note}</p>}</div>)}{!historyQuery.data?.stageHistory.length && <Empty>No stage changes.</Empty>}</div></div>
+              <div><h3 className="mb-3 font-semibold">Assignment History</h3><div className="space-y-3">{historyQuery.data?.assignmentHistory.map((entry) => <div key={entry.id} className="border-l-2 border-amber-400 pl-3 text-sm"><p className="font-medium">{entry.fromAgentId ?? "Unassigned"} → {options?.agents.find((agent) => agent.id === entry.toAgentId)?.name ?? `Agent ${entry.toAgentId}`}</p><p className="text-muted-foreground">{dateLabel(entry.changedAt)} · {entry.changedByUserId ?? "System"}</p>{entry.reason && <p className="mt-1">{entry.reason}</p>}</div>)}{!historyQuery.data?.assignmentHistory.length && <Empty>No assignment changes.</Empty>}</div></div>
             </div>
           )}
         </DialogContent>
@@ -2262,7 +2441,7 @@ export default function SalesDesk() {
               )}
               <p className="text-sm text-muted-foreground">Label: {dealDetailQuery.data.data.label}</p>
               <section className="space-y-2">
-                <h3 className="font-semibold">Stock requirements</h3>
+                <h3 className="font-semibold">Stock Requirements</h3>
                 {dealDetailQuery.data.data.stockAllocations.length
                   ? <ul className="space-y-1 text-sm">{dealDetailQuery.data.data.stockAllocations.map((allocation) => <li key={`${allocation.stockSource ?? "legacy"}-${allocation.stockItemId}`}>{allocation.name}{allocation.sku ? ` (${allocation.sku})` : ""}: {allocation.quantity} {allocation.unit}</li>)}</ul>
                   : <p className="text-sm text-muted-foreground">No stock items recorded for this deal.</p>}
@@ -2275,7 +2454,7 @@ export default function SalesDesk() {
               </div>
               {user?.role === "admin" && <div><Button variant="outline" size="sm" onClick={addCustomField}>Add custom field</Button></div>}
               <form className="space-y-4 rounded-md border p-4" onSubmit={saveDealDetails}>
-                <h3 className="font-semibold">Custom fields</h3>
+                <h3 className="font-semibold">Custom Fields</h3>
                 {dealDetailQuery.data.data.fields.map((field) => (
                   <div key={field.id} className="space-y-2">
                     <Label>{field.name}{field.isRequired ? " *" : ""}</Label>
@@ -2392,10 +2571,10 @@ export default function SalesDesk() {
                 <p>Vehicle estimate: {selectedLead.vehicleCountEstimate ?? "Not set"}</p>
               </div>
               {selectedLead.notes && <p className="whitespace-pre-wrap rounded-md border p-3 text-sm">{selectedLead.notes}</p>}
-              <section className="space-y-3"><h3 className="font-semibold">Lead activity history</h3>{leadActivitiesQuery.data?.data.map((activity) => <div key={activity.id} className="border-l-2 border-primary/30 pl-3 text-sm"><p className="font-medium">{activity.subject || activity.activityType.replace("_", " ")}</p><p className="text-xs text-muted-foreground">{dateLabel(activity.occurredAt)}</p>{activity.notes && <p className="mt-1">{activity.notes}</p>}</div>)}{!leadActivitiesQuery.data?.data.length && <Empty>No lead interactions yet.</Empty>}</section>
+              <section className="space-y-3"><h3 className="font-semibold">Lead Activity History</h3>{leadActivitiesQuery.data?.data.map((activity) => <div key={activity.id} className="border-l-2 border-primary/30 pl-3 text-sm"><p className="font-medium">{activity.subject || activity.activityType.replace("_", " ")}</p><p className="text-xs text-muted-foreground">{dateLabel(activity.occurredAt)}</p>{activity.notes && <p className="mt-1">{activity.notes}</p>}</div>)}{!leadActivitiesQuery.data?.data.length && <Empty>No lead interactions yet.</Empty>}</section>
               {selectedLead.status !== "converted" && selectedLead.status !== "disqualified" && (
                 <form className="space-y-3 rounded-md border p-4" onSubmit={logLeadActivity}>
-                  <h3 className="font-semibold">Log an interaction</h3>
+                  <h3 className="font-semibold">Log an Interaction</h3>
                   <Select value={leadActivityForm.activityType} onValueChange={(value) => setLeadActivityForm({ ...leadActivityForm, activityType: value })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{["call", "meeting", "email", "whatsapp", "site_visit", "follow_up", "quote_sent"].map((item) => <SelectItem key={item} value={item}>{item.replace("_", " ")}</SelectItem>)}</SelectContent></Select>
                   <Input placeholder="Subject" value={leadActivityForm.subject} onChange={(event) => setLeadActivityForm({ ...leadActivityForm, subject: event.target.value })} />
                   <Textarea placeholder="Notes" value={leadActivityForm.notes} onChange={(event) => setLeadActivityForm({ ...leadActivityForm, notes: event.target.value })} />
@@ -2415,7 +2594,7 @@ export default function SalesDesk() {
       </Dialog>
       <Dialog open={importOpen} onOpenChange={setImportOpen}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader><DialogTitle>Import deals</DialogTitle><DialogDescription>Import rows must use existing organization names. Validate first; no records are written until you confirm.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>Import Deals</DialogTitle><DialogDescription>Import rows must use existing organisation names. Validate first; no records are written until you confirm.</DialogDescription></DialogHeader>
           <div className="space-y-4">
             <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" onClick={downloadImportTemplate}>Download template</Button><Input type="file" accept=".xlsx,.xls,.csv" onChange={(event) => void readImportFile(event.target.files?.[0])} /></div>
             {importRows.length > 0 && <p className="text-sm">{importRows.length} rows loaded for {selectedPipeline?.name ?? "the default pipeline"}.</p>}

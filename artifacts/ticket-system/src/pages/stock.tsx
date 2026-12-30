@@ -267,7 +267,7 @@ export default function StockPage() {
         {notice && <div role="status" className="rounded-md border border-green-600/30 bg-green-600/5 px-4 py-3 text-sm">{notice}</div>}
 
         {canManageStock && <Card>
-          <CardHeader><CardTitle>Add stock item</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Add Stock Item</CardTitle></CardHeader>
           <CardContent>
             <form onSubmit={createItem} className="grid gap-4 md:grid-cols-5">
               <div className="space-y-2 md:col-span-2">
@@ -380,7 +380,7 @@ export default function StockPage() {
           </Card>
 
           <Card>
-            <CardHeader><CardTitle>Allocate stock from Orion Stock</CardTitle></CardHeader>
+            <CardHeader><CardTitle>Allocate Stock from Orion Stock</CardTitle></CardHeader>
             <CardContent>
               <form onSubmit={transferStock} className="space-y-4">
                 <div className="space-y-2">
@@ -434,7 +434,7 @@ export default function StockPage() {
         </div>}
 
         <Card>
-          <CardHeader><CardTitle>Stock on hand in Orion Stock</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Stock on Hand in Orion Stock</CardTitle></CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-3">
               {loading ? <p className="text-sm text-muted-foreground">Loading stock...</p> : items.length === 0 ? (
@@ -476,7 +476,7 @@ export default function StockPage() {
                   </div>}
                   {movements[item.id] && (
                     <div className="mt-4 space-y-2 border-t pt-3">
-                      <h4 className="text-sm font-medium">Recent movement history</h4>
+                      <h4 className="text-sm font-medium">Recent Movement History</h4>
                       {movements[item.id].length ? movements[item.id].map((movement) => (
                         <div key={movement.id} className="flex justify-between gap-3 text-sm">
                           <span>

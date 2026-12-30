@@ -80,6 +80,11 @@ export default function TicketList() {
   const [channel] = useState(() => initialParams.get("channel") ?? "");
   const [client] = useState(() => initialParams.get("client") ?? "");
   const [createdMonth] = useState(() => initialParams.get("createdMonth") ?? "");
+  const [resolvedToday] = useState(() => initialParams.get("resolvedToday") === "true");
+  const [sortBy] = useState(() => ["createdAt", "updatedAt", "priority", "dueAt", "scheduledAt"].includes(initialParams.get("sortBy") ?? "")
+    ? initialParams.get("sortBy")!
+    : "createdAt");
+  const [sortDir] = useState(() => initialParams.get("sortDir") === "asc" ? "asc" : "desc");
 
   const filters = useMemo(() => {
     const params = new URLSearchParams({ page: String(page), limit: "25" });
@@ -95,8 +100,11 @@ export default function TicketList() {
     if (channel) params.set("channel", channel);
     if (client) params.set("client", client);
     if (createdMonth) params.set("createdMonth", createdMonth);
+    if (resolvedToday) params.set("resolvedToday", "true");
+    if (sortBy !== "createdAt") params.set("sortBy", sortBy);
+    if (sortDir !== "desc") params.set("sortDir", sortDir);
     return params.toString();
-  }, [page, status, search, priority, organizationId, assigneeId, ticketIds, slaBreach, from, to, channel, client, createdMonth]);
+  }, [page, status, search, priority, organizationId, assigneeId, ticketIds, slaBreach, from, to, channel, client, createdMonth, resolvedToday, sortBy, sortDir]);
 
   const { data, isLoading, isError, error } = useQuery<TicketListResponse>({
     queryKey: ["/api/tickets", filters, reportSelection.token],
@@ -217,14 +225,16 @@ export default function TicketList() {
           </div>
         )}
 
-        {(slaBreach || ticketIds || reportSelection.token || organizationId || assigneeId || createdMonth) && (
+        {(slaBreach || ticketIds || reportSelection.token || organizationId || assigneeId || createdMonth || resolvedToday || sortDir === "asc") && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">
             <span>
-              Pivot drill-down
+              {resolvedToday ? "Solved or Closed Today" : "Pivot Drill-Down"}
               {slaBreach && ` · ${slaBreach.replace(/([A-Z])/g, " $1").toLowerCase()} SLA breaches`}
-              {organizationId && ` · organization #${organizationId}`}
+              {organizationId && ` · organisation #${organizationId}`}
               {assigneeId && ` · assignee #${assigneeId}`}
               {createdMonth && ` · created ${createdMonth}`}
+              {resolvedToday && " · solved or closed today"}
+              {sortDir === "asc" && sortBy === "createdAt" && " · oldest first"}
               {(ticketIds || reportSelection.ticketIds) && ` · ${ticketIds ? ticketIds.split(",").length : reportSelection.ticketIds?.length} matching tickets`}
             </span>
             <Button size="sm" variant="outline" onClick={() => { window.location.href = "/tickets"; }}>Clear report filters</Button>
@@ -307,7 +317,7 @@ export default function TicketList() {
                   </TableHead>
                   <TableHead className="w-[80px]">ID</TableHead>
                   <TableHead>Subject</TableHead>
-                  <TableHead>Organization</TableHead>
+                  <TableHead>Organisation</TableHead>
                   <TableHead>Requester</TableHead>
                   <TableHead>Assignee</TableHead>
                   <TableHead>Status</TableHead>
@@ -361,7 +371,7 @@ export default function TicketList() {
                       <TableCell>
                         <div className="flex items-center gap-2">
                           {getPriorityIcon(ticket.priority)}
-                          <Link href={`/tickets/${ticket.id}`} className="font-medium group-hover:text-primary transition-colors">
+                          <Link href={`/tickets/${ticket.id}`} className="font-medium group-hover:text-link transition-colors">
                             {ticket.subject}
                           </Link>
                         </div>

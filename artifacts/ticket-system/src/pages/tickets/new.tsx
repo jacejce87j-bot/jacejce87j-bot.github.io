@@ -59,7 +59,7 @@ const formSchema = z.object({
   message: "Requester is required",
 }).refine((values) => Number.isSafeInteger(values.organizationId) && Number(values.organizationId) > 0, {
   path: ["organizationId"],
-  message: "Organization is required",
+  message: "Organisation is required",
 }).refine((values) => Number.isSafeInteger(values.assigneeId) && Number(values.assigneeId) > 0, {
   path: ["assigneeId"],
   message: "Assignee is required",
@@ -324,15 +324,15 @@ export default function NewTicket() {
 
   const onSubmit = (data: FormValues) => {
     if (selectedOrganizationId && organizationSitesQuery.isLoading) {
-      toast({ title: "Organization sites are loading", description: "Wait for the available job locations to finish loading.", variant: "destructive" });
+      toast({ title: "Organisation Sites Are Loading", description: "Wait for the available job locations to finish loading.", variant: "destructive" });
       return;
     }
     if (selectedOrganizationId && organizationSitesQuery.isError) {
-      toast({ title: "Could not load organization sites", description: "Retry loading sites before creating this ticket.", variant: "destructive" });
+      toast({ title: "Could Not Load Organisation Sites", description: "Retry loading sites before creating this ticket.", variant: "destructive" });
       return;
     }
     if (organizationSites.length && data.siteId == null) {
-      toast({ title: "Select a site or location", description: "Choose the job location for this organization.", variant: "destructive" });
+      toast({ title: "Select a Site or Location", description: "Choose the job location for this organisation.", variant: "destructive" });
       return;
     }
     const missingTemplateFields = (templateFields ?? []).filter((field: any) =>
@@ -623,18 +623,18 @@ export default function NewTicket() {
                     name="organizationId"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Organization *</FormLabel>
+                        <FormLabel>Organisation *</FormLabel>
                         <Select 
                           onValueChange={(val) => field.onChange(val === "none" ? null : parseInt(val))} 
                           value={field.value ? field.value.toString() : "none"}
                         >
                           <FormControl>
                             <SelectTrigger>
-                              <SelectValue placeholder="Select organization" />
+                              <SelectValue placeholder="Select Organisation" />
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent className="max-h-72 overflow-y-auto">
-                            <SelectItem value="none">Select organization</SelectItem>
+                            <SelectItem value="none">Select Organisation</SelectItem>
                             {organizations.map(org => (
                               <SelectItem key={org.id} value={org.id.toString()}>
                                 {org.name}
@@ -650,10 +650,10 @@ export default function NewTicket() {
                   {selectedOrganizationId ? (
                     <div className="md:col-span-2 space-y-2">
                     {organizationSitesQuery.isLoading ? (
-                      <p className="text-sm text-muted-foreground">Loading organization sites…</p>
+                      <p className="text-sm text-muted-foreground">Loading organisation sites…</p>
                     ) : organizationSitesQuery.isError ? (
                       <div className="flex items-center gap-3 text-sm text-destructive">
-                        <span>{organizationSitesQuery.error instanceof Error ? organizationSitesQuery.error.message : "Organization sites could not be loaded."}</span>
+                        <span>{organizationSitesQuery.error instanceof Error ? organizationSitesQuery.error.message : "Organisation sites could not be loaded."}</span>
                         <Button type="button" variant="outline" size="sm" onClick={() => void organizationSitesQuery.refetch()}>Retry</Button>
                       </div>
                     ) : organizationSites.length ? (

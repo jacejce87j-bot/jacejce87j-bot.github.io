@@ -1079,6 +1079,156 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AuthUserEnvelope"
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: loginUser
+      summary: Authenticate a staff account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authenticated session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "401":
+          description: Invalid credentials
+        "403":
+          description: Account denied
+  /auth/change-password:
+    post:
+      tags: [Auth]
+      operationId: changePassword
+      summary: Change the authenticated user's password
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+      responses:
+        "200":
+          description: Password changed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffPasswordChangeResponse"
+        "400":
+          description: Invalid password change
+        "401":
+          description: Authentication required or current password invalid
+
+  /users:
+    get:
+      tags: [Auth]
+      operationId: listUsers
+      summary: List application users
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: User list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/UserSummary"
+        "403":
+          description: Administrator access required
+    post:
+      tags: [Auth]
+      operationId: createUser
+      summary: Create an application user
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateUserRequest"
+      responses:
+        "201":
+          description: User created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSummary"
+        "409":
+          description: User already exists
+  /users/{id}:
+    delete:
+      tags: [Auth]
+      operationId: deleteUser
+      summary: Delete an application user
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: User deleted
+        "404":
+          description: User not found
+  /users/{id}/password:
+    patch:
+      tags: [Auth]
+      operationId: updateUserPassword
+      summary: Set an application user's password
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StaffPasswordUpdateRequest"
+      responses:
+        "200":
+          description: Password updated
+        "404":
+          description: User not found
+  /users/role:
+    patch:
+      tags: [Auth]
+      operationId: updateUserRole
+      summary: Update an application user's role
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StaffRoleUpdateRequest"
+      responses:
+        "200":
+          description: Role updated
+        "404":
+          description: User not found
   /login:
     get:
       tags: [Auth]
@@ -1723,10 +1873,113 @@ components:
         role:
           type: string
           enum: [agent, admin, supervisor]
+        mustChangePassword:
+          type: boolean
+        isSalesperson:
+          type: boolean
         department:
           anyOf:
             - $ref: "#/components/schemas/SupportDepartment"
             - type: "null"
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+
+    LoginResponse:
+      type: object
+      required: [token, user]
+      properties:
+        token:
+          type: string
+        user:
+          $ref: "#/components/schemas/AuthUser"
+
+    ChangePasswordRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          type: string
+          minLength: 1
+        newPassword:
+          type: string
+          minLength: 12
+          maxLength: 128
+
+    StaffPasswordChangeResponse:
+      type: object
+      required: [message, mustChangePassword]
+      properties:
+        message:
+          type: string
+        mustChangePassword:
+          type: boolean
+
+    StaffPasswordUpdateRequest:
+      type: object
+      required: [password]
+      properties:
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+
+    StaffRoleUpdateRequest:
+      type: object
+      required: [email, role]
+      properties:
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [end_user, agent, admin]
+
+    UserSummary:
+      type: object
+      required: [id, email, role]
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        firstName:
+          type: ["string", "null"]
+        lastName:
+          type: ["string", "null"]
+        profileImageUrl:
+          type: ["string", "null"]
+        role:
+          type: string
+          enum: [end_user, agent, admin]
+        createdAt:
+          type: ["string", "null"]
+          format: date-time
+
+    CreateUserRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+        fullName:
+          type: string
+        role:
+          type: string
+          enum: [end_user, agent, admin]
 
     AuthUserEnvelope:
       type: object

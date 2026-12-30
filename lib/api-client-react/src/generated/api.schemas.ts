@@ -640,7 +640,100 @@ export interface AuthUser {
   /** @nullable */
   profileImageUrl: string | null;
   role: AuthUserRole;
+  mustChangePassword?: boolean;
+  isSalesperson?: boolean;
   department?: SupportDepartment | null;
+}
+
+export interface LoginRequest {
+  email: string;
+  /** @minLength 1 */
+  password: string;
+}
+
+export interface LoginResponse {
+  token: string;
+  user: AuthUser;
+}
+
+export interface ChangePasswordRequest {
+  /** @minLength 1 */
+  currentPassword: string;
+  /**
+     * @minLength 12
+     * @maxLength 128
+     */
+  newPassword: string;
+}
+
+export interface StaffPasswordChangeResponse {
+  message: string;
+  mustChangePassword: boolean;
+}
+
+export interface StaffPasswordUpdateRequest {
+  /**
+     * @minLength 12
+     * @maxLength 128
+     */
+  password: string;
+}
+
+export type StaffRoleUpdateRequestRole = typeof StaffRoleUpdateRequestRole[keyof typeof StaffRoleUpdateRequestRole];
+
+
+export const StaffRoleUpdateRequestRole = {
+  end_user: 'end_user',
+  agent: 'agent',
+  admin: 'admin',
+} as const;
+
+export interface StaffRoleUpdateRequest {
+  email: string;
+  role: StaffRoleUpdateRequestRole;
+}
+
+export type UserSummaryRole = typeof UserSummaryRole[keyof typeof UserSummaryRole];
+
+
+export const UserSummaryRole = {
+  end_user: 'end_user',
+  agent: 'agent',
+  admin: 'admin',
+} as const;
+
+export interface UserSummary {
+  id: string;
+  email: string;
+  /** @nullable */
+  firstName?: string | null;
+  /** @nullable */
+  lastName?: string | null;
+  /** @nullable */
+  profileImageUrl?: string | null;
+  role: UserSummaryRole;
+  /** @nullable */
+  createdAt?: string | null;
+}
+
+export type CreateUserRequestRole = typeof CreateUserRequestRole[keyof typeof CreateUserRequestRole];
+
+
+export const CreateUserRequestRole = {
+  end_user: 'end_user',
+  agent: 'agent',
+  admin: 'admin',
+} as const;
+
+export interface CreateUserRequest {
+  email: string;
+  /**
+     * @minLength 12
+     * @maxLength 128
+     */
+  password: string;
+  fullName?: string;
+  role?: CreateUserRequestRole;
 }
 
 export interface AuthUserEnvelope {
@@ -975,6 +1068,10 @@ from: string;
 to: string;
 organizationId?: number;
 includePhotos?: boolean;
+};
+
+export type ListUsers200 = {
+  data: UserSummary[];
 };
 
 export type BeginBrowserLoginParams = {

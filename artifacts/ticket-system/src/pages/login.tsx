@@ -68,7 +68,7 @@ export default function Login() {
       </div>
       <Card className="w-full max-w-md shadow-lg">
         <CardHeader className="space-y-1">
-          <CardTitle className="text-2xl font-bold">Sign in to SupportDesk</CardTitle>
+          <CardTitle className="text-2xl font-bold">Sign In to SupportDesk</CardTitle>
           <CardDescription>Enter your internal credentials to access the workspace.</CardDescription>
         </CardHeader>
         <CardContent>

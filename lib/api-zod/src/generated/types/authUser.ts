@@ -19,5 +19,7 @@ export interface AuthUser {
   /** @nullable */
   profileImageUrl: string | null;
   role: AuthUserRole;
+  mustChangePassword?: boolean;
+  isSalesperson?: boolean;
   department?: SupportDepartment | null;
 }

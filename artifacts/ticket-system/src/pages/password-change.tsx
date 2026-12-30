@@ -55,7 +55,7 @@ export default function PasswordChange() {
     <main className="flex min-h-screen items-center justify-center bg-background px-4 py-10">
       <Card className="w-full max-w-md shadow-lg">
         <CardHeader>
-          <CardTitle className="text-2xl">Update your password</CardTitle>
+          <CardTitle className="text-2xl">Update Your Password</CardTitle>
           <CardDescription>
             For your account security, set a new password before continuing. Use at least 12 characters.
           </CardDescription>

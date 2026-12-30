@@ -245,7 +245,7 @@ export default function UsersPage() {
         <Dialog open={!!passwordUser} onOpenChange={(open) => { if (!open && !updatingPassword) setPasswordUser(null); }}>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Change password</DialogTitle>
+              <DialogTitle>Change Password</DialogTitle>
             </DialogHeader>
             <p className="text-sm text-muted-foreground">
               Set a new password for {passwordUser?.email}.

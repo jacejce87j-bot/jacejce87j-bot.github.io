@@ -23,6 +23,8 @@ tags:
     description: Tag operations
   - name: dashboard
     description: Dashboard and analytics operations
+  - name: reports
+    description: Report-builder and ticket-detail operations
   - name: Auth
     description: Browser authentication endpoints
   - name: settings
@@ -813,6 +815,74 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SlaHealth"
+
+  /reports/pivot-data:
+    get:
+      operationId: getReportPivotData
+      tags: [reports]
+      summary: Get report-builder pivot data
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: organizationId
+          in: query
+          schema:
+            type: integer
+        - name: agentId
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Pivot report data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReportPivotData"
+
+  /reports/ticket-details:
+    get:
+      operationId: getReportTicketDetails
+      tags: [reports]
+      summary: Get ticket detail report rows
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: organizationId
+          in: query
+          schema:
+            type: integer
+        - name: includePhotos
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Ticket detail report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReportTicketDetails"
 
   /settings/sla-policies:
     get:
@@ -1912,3 +1982,58 @@ components:
           type: integer
         total:
           type: integer
+
+    ReportPivotTrackingNotes:
+      type: object
+      required: [agentWorkTime, assignmentTime, sla, dateRange]
+      properties:
+        agentWorkTime:
+          type: string
+        assignmentTime:
+          type: string
+        sla:
+          type: string
+        dateRange:
+          type: string
+
+    ReportPivotData:
+      type: object
+      required: [from, to, truncated, rows, trackingNotes]
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        truncated:
+          type: boolean
+        rows:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        trackingNotes:
+          $ref: "#/components/schemas/ReportPivotTrackingNotes"
+
+    ReportTicketDetails:
+      type: object
+      required: [from, to, organizationId, total, truncated, rows]
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        organizationId:
+          type: ["integer", "null"]
+        total:
+          type: integer
+        truncated:
+          type: boolean
+        rows:
+          type: array
+          items:
+            type: object
+            additionalProperties: true

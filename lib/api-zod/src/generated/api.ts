@@ -1566,6 +1566,50 @@ export const GetSlaHealthResponse = zod.object({
 
 
 /**
+ * @summary Get report-builder pivot data
+ */
+export const GetReportPivotDataQueryParams = zod.object({
+  "from": zod.date(),
+  "to": zod.date(),
+  "organizationId": zod.coerce.number().int().optional(),
+  "agentId": zod.coerce.number().int().optional()
+})
+
+export const GetReportPivotDataResponse = zod.object({
+  "from": zod.coerce.date(),
+  "to": zod.coerce.date(),
+  "truncated": zod.boolean(),
+  "rows": zod.array(zod.record(zod.string(), zod.unknown())),
+  "trackingNotes": zod.object({
+  "agentWorkTime": zod.string(),
+  "assignmentTime": zod.string(),
+  "sla": zod.string(),
+  "dateRange": zod.string()
+})
+})
+
+
+/**
+ * @summary Get ticket detail report rows
+ */
+export const GetReportTicketDetailsQueryParams = zod.object({
+  "from": zod.date(),
+  "to": zod.date(),
+  "organizationId": zod.coerce.number().int().optional(),
+  "includePhotos": zod.coerce.boolean().optional()
+})
+
+export const GetReportTicketDetailsResponse = zod.object({
+  "from": zod.coerce.date(),
+  "to": zod.coerce.date(),
+  "organizationId": zod.number().int().nullable(),
+  "total": zod.number().int(),
+  "truncated": zod.boolean(),
+  "rows": zod.array(zod.record(zod.string(), zod.unknown()))
+})
+
+
+/**
  * @summary List SLA policies
  */
 export const ListSlaPoliciesResponseItem = zod.object({

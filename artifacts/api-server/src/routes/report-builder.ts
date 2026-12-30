@@ -57,7 +57,43 @@ router.get("/ticket-details", async (req, res) => {
   ]);
 
   const truncated = ticketRows.length > 10000;
-  const rows = ticketRows.slice(0, 10000).map(({ ticket, organizationName }) => ({
+  const includedTickets = ticketRows.slice(0, 10000);
+  const ticketIds = includedTickets.map(({ ticket }) => ticket.id);
+  const includePhotos = req.query.includePhotos === "true";
+  const publicComments = includePhotos && ticketIds.length
+    ? await db.select({
+      ticketId: commentsTable.ticketId,
+      attachments: commentsTable.attachments,
+    }).from(commentsTable).where(and(
+      inArray(commentsTable.ticketId, ticketIds),
+      eq(commentsTable.isPublic, true),
+    ))
+    : [];
+  const publicPhotosByTicket = new Map<number, Array<{
+    name: string;
+    contentType: string;
+    objectPath: string;
+    previewObjectPath?: string;
+    source: string;
+  }>>();
+  for (const comment of publicComments) {
+    const images = comment.attachments
+      .filter((attachment) => attachment.contentType.toLowerCase().startsWith("image/"))
+      .map((attachment) => ({
+        name: attachment.name,
+        contentType: attachment.contentType,
+        objectPath: attachment.objectPath,
+        ...(attachment.previewObjectPath ? { previewObjectPath: attachment.previewObjectPath } : {}),
+        source: "Public reply",
+      }));
+    if (images.length) {
+      publicPhotosByTicket.set(comment.ticketId, [
+        ...(publicPhotosByTicket.get(comment.ticketId) ?? []),
+        ...images,
+      ]);
+    }
+  }
+  const rows = includedTickets.map(({ ticket, organizationName }) => ({
     ticketId: ticket.id,
     subject: ticket.subject,
     createdAt: ticket.createdAt.toISOString(),
@@ -82,6 +118,18 @@ router.get("/ticket-details", async (req, res) => {
     vesaNum: ticket.vesaNum ?? ticketDetailField(ticket.description, ["vesa num", "vesa"]),
     hours: ticket.hours ?? ticketDetailField(ticket.description, ["hours", "hrs"]),
     channel: ticket.channel,
+    ...(includePhotos ? { photos: [
+      ...ticket.attachments
+        .filter((attachment) => attachment.contentType.toLowerCase().startsWith("image/"))
+        .map((attachment) => ({
+          name: attachment.name,
+          contentType: attachment.contentType,
+          objectPath: attachment.objectPath,
+          ...(attachment.previewObjectPath ? { previewObjectPath: attachment.previewObjectPath } : {}),
+          source: "Ticket",
+        })),
+      ...(publicPhotosByTicket.get(ticket.id) ?? []),
+    ] } : {}),
   }));
 
   return res.json({

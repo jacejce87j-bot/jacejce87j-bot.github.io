@@ -185,7 +185,7 @@ export default function Reports() {
           </div>
           <div className="flex flex-wrap gap-2">
             <Link href="/reports/organizations">
-              <Button variant="outline">Organization Reports</Button>
+              <Button variant="outline">Organisation Reports</Button>
             </Link>
             <Link href="/reports/sla">
               <Button variant="outline">SLA Compliance</Button>
@@ -198,6 +198,9 @@ export default function Reports() {
             </Link>
             <Link href="/reports/ticket-details">
               <Button variant="outline">Ticket Details</Button>
+            </Link>
+            <Link href="/reports/ticket-details-photos">
+              <Button variant="outline">Ticket Details + Photos</Button>
             </Link>
             <Button variant="outline" onClick={exportWorkbook}>
               <FileSpreadsheet className="mr-2 h-4 w-4" />

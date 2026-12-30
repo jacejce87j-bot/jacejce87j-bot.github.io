@@ -72,7 +72,7 @@ type ApiResponse = {
 type DimensionId = "organization" | "agent" | "status" | "priority" | "createdMonth" | "channel" | "client";
 
 const dimensionLabels: Record<DimensionId, string> = {
-  organization: "Organization",
+  organization: "Organisation",
   agent: "Current assignee",
   status: "Status",
   priority: "Priority",
@@ -399,14 +399,14 @@ export default function ReportBuilder() {
         {error && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{error}</p>}
 
         <Card>
-          <CardHeader><CardTitle>Report setup</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Report Setup</CardTitle></CardHeader>
           <CardContent className="space-y-5">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
               <label className="grid gap-1 text-xs text-muted-foreground">Created from<Input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
               <label className="grid gap-1 text-xs text-muted-foreground">Created to<Input type="date" value={to} onChange={(event) => setTo(event.target.value)} /></label>
-              <label className="grid gap-1 text-xs text-muted-foreground">Organization
+              <label className="grid gap-1 text-xs text-muted-foreground">Organisation
                 <select className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground" value={organizationFilter} onChange={(event) => setOrganizationFilter(event.target.value)}>
-                  <option value="all">All organizations</option>
+                  <option value="all">All Organisations</option>
                   {organizations.map((organization) => <option key={organization.id} value={organization.id}>{organization.name}</option>)}
                 </select>
               </label>
@@ -475,7 +475,7 @@ export default function ReportBuilder() {
         </Card>
 
         <Card>
-          <CardHeader><CardTitle>Pivot table</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Pivot Table</CardTitle></CardHeader>
           <CardContent>
             {loading ? <p className="text-sm text-muted-foreground">Loading report data…</p>
               : !selectedMeasures.length ? <p className="text-sm text-muted-foreground">Select at least one measure.</p>
@@ -546,7 +546,7 @@ export default function ReportBuilder() {
         {truncated && <p role="status" className="text-sm text-amber-700">The report reached the 10,000-ticket limit. Narrow the date range before exporting for complete results.</p>}
         {notes && (
           <Card>
-            <CardHeader><CardTitle>Metric definitions &amp; coverage</CardTitle></CardHeader>
+            <CardHeader><CardTitle>Metric Definitions &amp; Coverage</CardTitle></CardHeader>
             <CardContent className="grid gap-2 text-sm text-muted-foreground">
               <p>{notes.dateRange}</p>
               <p>{notes.sla}</p>

@@ -36,6 +36,8 @@ import type {
   DailyCount,
   DashboardStats,
   GetDashboardActivityParams,
+  GetReportPivotDataParams,
+  GetReportTicketDetailsParams,
   HealthStatus,
   ImagePairUploadBody,
   ListContactsParams,
@@ -48,6 +50,8 @@ import type {
   OrganizationSite,
   OrganizationSiteInput,
   OrganizationUpdate,
+  ReportPivotData,
+  ReportTicketDetails,
   SlaHealth,
   SlaPolicy,
   SlaPolicyInput,
@@ -2872,6 +2876,174 @@ export function useGetSlaHealth<TData = Awaited<ReturnType<typeof getSlaHealth>>
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
   const queryOptions = getGetSlaHealthQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetReportPivotDataUrl = (params: GetReportPivotDataParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/reports/pivot-data?${stringifiedParams}` : `/api/reports/pivot-data`
+}
+
+/**
+ * @summary Get report-builder pivot data
+ */
+export const getReportPivotData = async (params: GetReportPivotDataParams, options?: Parameters<typeof customFetch>[1]): Promise<ReportPivotData> => {
+
+  return customFetch<ReportPivotData>(getGetReportPivotDataUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetReportPivotDataQueryKey = (params?: GetReportPivotDataParams,) => {
+    return [
+    `/api/reports/pivot-data`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetReportPivotDataQueryOptions = <TData = Awaited<ReturnType<typeof getReportPivotData>>, TError = ErrorType<unknown>>(params: GetReportPivotDataParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getReportPivotData>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetReportPivotDataQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getReportPivotData>>> = ({ signal }) => getReportPivotData(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getReportPivotData>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetReportPivotDataQueryResult = NonNullable<Awaited<ReturnType<typeof getReportPivotData>>>
+export type GetReportPivotDataQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Get report-builder pivot data
+ */
+
+export function useGetReportPivotData<TData = Awaited<ReturnType<typeof getReportPivotData>>, TError = ErrorType<unknown>>(
+ params: GetReportPivotDataParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getReportPivotData>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetReportPivotDataQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetReportTicketDetailsUrl = (params: GetReportTicketDetailsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/reports/ticket-details?${stringifiedParams}` : `/api/reports/ticket-details`
+}
+
+/**
+ * @summary Get ticket detail report rows
+ */
+export const getReportTicketDetails = async (params: GetReportTicketDetailsParams, options?: Parameters<typeof customFetch>[1]): Promise<ReportTicketDetails> => {
+
+  return customFetch<ReportTicketDetails>(getGetReportTicketDetailsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetReportTicketDetailsQueryKey = (params?: GetReportTicketDetailsParams,) => {
+    return [
+    `/api/reports/ticket-details`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetReportTicketDetailsQueryOptions = <TData = Awaited<ReturnType<typeof getReportTicketDetails>>, TError = ErrorType<unknown>>(params: GetReportTicketDetailsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getReportTicketDetails>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetReportTicketDetailsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getReportTicketDetails>>> = ({ signal }) => getReportTicketDetails(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getReportTicketDetails>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetReportTicketDetailsQueryResult = NonNullable<Awaited<ReturnType<typeof getReportTicketDetails>>>
+export type GetReportTicketDetailsQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Get ticket detail report rows
+ */
+
+export function useGetReportTicketDetails<TData = Awaited<ReturnType<typeof getReportTicketDetails>>, TError = ErrorType<unknown>>(
+ params: GetReportTicketDetailsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getReportTicketDetails>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetReportTicketDetailsQueryOptions(params,options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 

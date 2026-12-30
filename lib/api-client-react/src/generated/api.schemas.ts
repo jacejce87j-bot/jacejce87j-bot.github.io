@@ -825,6 +825,35 @@ export interface SlaHealth {
   total: number;
 }
 
+export interface ReportPivotTrackingNotes {
+  agentWorkTime: string;
+  assignmentTime: string;
+  sla: string;
+  dateRange: string;
+}
+
+export type ReportPivotDataRowsItem = { [key: string]: unknown };
+
+export interface ReportPivotData {
+  from: string;
+  to: string;
+  truncated: boolean;
+  rows: ReportPivotDataRowsItem[];
+  trackingNotes: ReportPivotTrackingNotes;
+}
+
+export type ReportTicketDetailsRowsItem = { [key: string]: unknown };
+
+export interface ReportTicketDetails {
+  from: string;
+  to: string;
+  /** @nullable */
+  organizationId: number | null;
+  total: number;
+  truncated: boolean;
+  rows: ReportTicketDetailsRowsItem[];
+}
+
 export type ListTicketsParams = {
 status?: ListTicketsStatus;
 priority?: ListTicketsPriority;
@@ -909,6 +938,20 @@ limit?: number;
 
 export type GetDashboardActivityParams = {
 limit?: number;
+};
+
+export type GetReportPivotDataParams = {
+from: string;
+to: string;
+organizationId?: number;
+agentId?: number;
+};
+
+export type GetReportTicketDetailsParams = {
+from: string;
+to: string;
+organizationId?: number;
+includePhotos?: boolean;
 };
 
 export type BeginBrowserLoginParams = {

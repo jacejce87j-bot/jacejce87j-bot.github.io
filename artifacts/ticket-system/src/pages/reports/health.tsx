@@ -138,7 +138,7 @@ export default function HealthReportPage() {
   }
 
   function exportCsv() {
-    const headers = ["Registration", "Device ID", "Organization", "Organization ID", "Offline", "Severity", "Last seen", "Status", "Latitude", "Longitude", "Address"];
+    const headers = ["Registration", "Device ID", "Organisation", "Organisation ID", "Offline", "Severity", "Last seen", "Status", "Latitude", "Longitude", "Address"];
     const rows = filteredUnits.map((unit) => [
       unit.registration, unit.deviceId, unit.organizationName, unit.organizationId, unit.offlineDurationText,
       unit.severity, unit.lastUpdateAt, unit.lastStatus, unit.latitude, unit.longitude, unit.address,
@@ -155,7 +155,7 @@ export default function HealthReportPage() {
   async function exportPdf() {
     const doc = await createBrandedPdf("Vehicle Health Report");
     drawBrandedTable(doc,
-      ["Organization", "Registration", "Offline", "Severity", "Last seen", "Status", "Address"],
+      ["Organisation", "Registration", "Offline", "Severity", "Last seen", "Status", "Address"],
       filteredUnits.map((unit) => [unit.organizationName, unit.registration, unit.offlineDurationText, unit.severity, unit.lastUpdateAt ? new Date(unit.lastUpdateAt).toLocaleString() : "-", unit.lastStatus ?? "-", unit.address ?? "-"]),
       [125, 90, 72, 55, 90, 80, 150],
     );
@@ -218,7 +218,7 @@ export default function HealthReportPage() {
               <Button onClick={() => fileInput.current?.click()} disabled={uploading}><FileUp className="mr-2 h-4 w-4" />{uploading ? "Parsing..." : "Upload Orion PDF"}</Button>
             </CardContent>
           </Card>
-          <Card><CardHeader className="pb-3"><CardTitle className="text-sm">Parsing log</CardTitle></CardHeader><CardContent className="pt-0 text-sm">
+          <Card><CardHeader className="pb-3"><CardTitle className="text-sm">Parsing Log</CardTitle></CardHeader><CardContent className="pt-0 text-sm">
             <p className="text-muted-foreground">{loading ? "Loading persisted units..." : `${units.length} units loaded from the backend.`}</p>
             {rejected.length > 0 && <p className="mt-2 text-amber-700">{rejected.length} rejected rows available below.</p>}
             {message && <p className="mt-2 text-emerald-700">{message}</p>}
@@ -227,15 +227,15 @@ export default function HealthReportPage() {
         </div>
 
         <div className="grid gap-4 lg:grid-cols-3">
-          <Card><CardHeader className="pb-2"><CardTitle className="text-sm">Organization resolution</CardTitle></CardHeader><CardContent className="pt-0">
+          <Card><CardHeader className="pb-2"><CardTitle className="text-sm">Organisation Resolution</CardTitle></CardHeader><CardContent className="pt-0">
             <p className="text-2xl font-bold">{counts.mapped} <span className="text-sm font-normal text-muted-foreground">mapped units</span></p>
-            <p className="text-xs text-muted-foreground">Numeric organization IDs are shown in the table. Unlinked records remain reviewable.</p>
+            <p className="text-xs text-muted-foreground">Numeric organisation IDs are shown in the table. Unlinked records remain reviewable.</p>
           </CardContent></Card>
-          <Card><CardHeader className="pb-2"><CardTitle className="text-sm">Ticket safety</CardTitle></CardHeader><CardContent className="space-y-1 pt-0 text-sm text-muted-foreground">
+          <Card><CardHeader className="pb-2"><CardTitle className="text-sm">Ticket Safety</CardTitle></CardHeader><CardContent className="space-y-1 pt-0 text-sm text-muted-foreground">
             <p className="flex gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-600" />No automatic ticket creation</p>
             <p className="flex gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-600" />No fake success or fallback IDs</p>
           </CardContent></Card>
-          <Card><CardHeader className="pb-2"><CardTitle className="text-sm">Validation rules</CardTitle></CardHeader><CardContent className="pt-0 text-xs text-muted-foreground">Fake/test organizations, malformed registrations, invalid dates, and extreme offline durations are rejected.</CardContent></Card>
+          <Card><CardHeader className="pb-2"><CardTitle className="text-sm">Validation Rules</CardTitle></CardHeader><CardContent className="pt-0 text-xs text-muted-foreground">Fake/test organisations, malformed registrations, invalid dates, and extreme offline durations are rejected.</CardContent></Card>
         </div>
 
         <Card>
@@ -243,14 +243,14 @@ export default function HealthReportPage() {
             <div className="flex flex-wrap gap-2">
               <div className="relative min-w-[220px] flex-1"><Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /><Input className="pl-9" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search reg, org, device, address..." /></div>
               <select value={severity} onChange={(event) => setSeverity(event.target.value as Severity | "all")} className="h-10 rounded-md border bg-background px-3 text-sm"><option value="all">All severity</option><option value="critical">Critical</option><option value="warning">Warning</option><option value="recent">Info</option></select>
-              <select value={organization} onChange={(event) => setOrganization(event.target.value)} className="h-10 max-w-[220px] rounded-md border bg-background px-3 text-sm"><option value="all">All organizations</option>{organizations.map((name) => <option key={name} value={name}>{name}</option>)}</select>
-              <select value={sort} onChange={(event) => setSort(event.target.value as SortOrder)} className="h-10 rounded-md border bg-background px-3 text-sm"><option value="offline-desc">Sort: Offline days</option><option value="offline-asc">Sort: Shortest offline</option><option value="registration">Registration A-Z</option><option value="organization">Organization A-Z</option></select>
+              <select value={organization} onChange={(event) => setOrganization(event.target.value)} className="h-10 max-w-[220px] rounded-md border bg-background px-3 text-sm"><option value="all">All Organisations</option>{organizations.map((name) => <option key={name} value={name}>{name}</option>)}</select>
+              <select value={sort} onChange={(event) => setSort(event.target.value as SortOrder)} className="h-10 rounded-md border bg-background px-3 text-sm"><option value="offline-desc">Sort: Offline Days</option><option value="offline-asc">Sort: Shortest Offline</option><option value="registration">Registration A-Z</option><option value="organization">Organisation A-Z</option></select>
               <Button variant="outline" onClick={() => void loadUnits()}>Refresh</Button>
             </div>
             <p className="text-xs text-muted-foreground">Showing {filteredUnits.length} / {units.length} valid units • {rejected.length} rejected</p>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[900px] text-sm">
-                <thead className="border-b text-left text-xs uppercase tracking-wide text-muted-foreground"><tr><th className="p-3">Registration / device</th><th className="p-3">Organization / ID</th><th className="p-3">Offline</th><th className="p-3">Last seen</th><th className="p-3">Location</th><th className="p-3">Action</th></tr></thead>
+                <thead className="border-b text-left text-xs uppercase tracking-wide text-muted-foreground"><tr><th className="p-3">Registration / Device</th><th className="p-3">Organisation / ID</th><th className="p-3">Offline</th><th className="p-3">Last Seen</th><th className="p-3">Location</th><th className="p-3">Action</th></tr></thead>
                 <tbody>{loading && <tr><td colSpan={6} className="p-8 text-center text-muted-foreground">Loading health units...</td></tr>}
                   {!loading && filteredUnits.map((unit) => <tr key={unit.id} className="border-b last:border-0">
                     <td className="p-3"><p className="font-medium">{unit.registration}</p><p className="text-xs text-muted-foreground"># {unit.deviceId ?? "No device ID"}</p></td>
@@ -267,7 +267,7 @@ export default function HealthReportPage() {
           </CardContent>
         </Card>
 
-        {rejected.length > 0 && <Card><CardHeader><CardTitle className="text-base">Rejected rows</CardTitle></CardHeader><CardContent><div className="space-y-2 text-sm">{rejected.map((row, index) => <div key={`${row.raw}-${index}`} className="rounded-md border border-amber-200 bg-amber-50 p-3"><p className="font-medium">{row.raw}</p><p className="text-amber-800">{row.reason}</p></div>)}</div></CardContent></Card>}
+        {rejected.length > 0 && <Card><CardHeader><CardTitle className="text-base">Rejected Rows</CardTitle></CardHeader><CardContent><div className="space-y-2 text-sm">{rejected.map((row, index) => <div key={`${row.raw}-${index}`} className="rounded-md border border-amber-200 bg-amber-50 p-3"><p className="font-medium">{row.raw}</p><p className="text-amber-800">{row.reason}</p></div>)}</div></CardContent></Card>}
       </main>
     </AppLayout>
   );

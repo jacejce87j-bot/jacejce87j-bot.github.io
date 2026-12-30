@@ -90,7 +90,7 @@ export default function ContactList() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Name</TableHead>
-                  <TableHead>Organization</TableHead>
+                  <TableHead>Organisation</TableHead>
                   <TableHead>Email</TableHead>
                   <TableHead>Role</TableHead>
                   <TableHead className="text-right">Tickets</TableHead>
@@ -173,14 +173,14 @@ export default function ContactList() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Add contact</DialogTitle>
+            <DialogTitle>Add Contact</DialogTitle>
             <DialogDescription>Create a customer or end-user record.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-2">
             <div className="grid gap-2"><Label htmlFor="contact-name">Name *</Label><Input id="contact-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Alex Morgan" /></div>
             <div className="grid gap-2"><Label htmlFor="contact-email">Email *</Label><Input id="contact-email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="alex@example.com" /></div>
             <div className="grid gap-2"><Label htmlFor="contact-phone">Phone</Label><Input id="contact-phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+1 555 0100" /></div>
-            <div className="grid gap-2"><Label>Organization</Label><Select value={form.organizationId} onValueChange={(organizationId) => setForm({ ...form, organizationId })}><SelectTrigger><SelectValue placeholder="No organization" /></SelectTrigger><SelectContent><SelectItem value="none">No organization</SelectItem>{organizations?.data.map((org) => <SelectItem key={org.id} value={String(org.id)}>{org.name}</SelectItem>)}</SelectContent></Select></div>
+            <div className="grid gap-2"><Label>Organisation</Label><Select value={form.organizationId} onValueChange={(organizationId) => setForm({ ...form, organizationId })}><SelectTrigger><SelectValue placeholder="No Organisation" /></SelectTrigger><SelectContent><SelectItem value="none">No Organisation</SelectItem>{organizations?.data.map((org) => <SelectItem key={org.id} value={String(org.id)}>{org.name}</SelectItem>)}</SelectContent></Select></div>
             <div className="grid gap-2"><Label>Role</Label><Select value={form.role} onValueChange={(role) => setForm({ ...form, role })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="end_user">End user</SelectItem><SelectItem value="agent">Agent</SelectItem><SelectItem value="admin">Admin</SelectItem></SelectContent></Select></div>
             <div className="grid gap-2"><Label htmlFor="contact-notes">Notes</Label><Input id="contact-notes" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Optional context" /></div>
           </div>
@@ -193,7 +193,7 @@ export default function ContactList() {
       <Dialog open={userOpen} onOpenChange={setUserOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Create user</DialogTitle>
+            <DialogTitle>Create User</DialogTitle>
             <DialogDescription>Create a new application user (email + password).</DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-2">

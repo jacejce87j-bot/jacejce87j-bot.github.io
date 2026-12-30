@@ -145,7 +145,7 @@ export default function KnowledgeBasePage() {
                 </Link>
               ) : <BookOpen className="h-7 w-7 text-primary" />}
               <div>
-                <h1 className="text-2xl font-bold">{article ? "Edit knowledge article" : "Knowledge Base"}</h1>
+                <h1 className="text-2xl font-bold">{article ? "Edit Knowledge Article" : "Knowledge Base"}</h1>
                 <p className="text-sm text-muted-foreground">Staff reference articles and ticket-derived solutions</p>
               </div>
             </div>
@@ -160,7 +160,7 @@ export default function KnowledgeBasePage() {
 
           {article || showCreate ? (
             <Card>
-              <CardHeader><CardTitle>{article ? "Article details" : "New reference article"}</CardTitle></CardHeader>
+              <CardHeader><CardTitle>{article ? "Article Details" : "New Reference Article"}</CardTitle></CardHeader>
               <CardContent>
                 <form className="space-y-4" onSubmit={saveArticle}>
                   <div className="space-y-2">

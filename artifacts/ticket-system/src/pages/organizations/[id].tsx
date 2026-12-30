@@ -75,7 +75,7 @@ export default function OrganizationDetail() {
   if (isLoadingOrg) {
     return (
       <AppLayout>
-        <div className="flex-1 p-8">Loading organization...</div>
+        <div className="flex-1 p-8">Loading Organisation...</div>
       </AppLayout>
     );
   }
@@ -83,7 +83,7 @@ export default function OrganizationDetail() {
   if (!org) {
     return (
       <AppLayout>
-        <div className="flex-1 p-8 text-center text-muted-foreground">Organization not found</div>
+        <div className="flex-1 p-8 text-center text-muted-foreground">Organisation Not Found</div>
       </AppLayout>
     );
   }
@@ -124,15 +124,15 @@ export default function OrganizationDetail() {
                   <Input
                     value={serviceAddress}
                     onChange={(event) => setServiceAddress(event.target.value)}
-                    placeholder="Enter the organization's service address"
-                    aria-label="Organization service address"
+                    placeholder="Enter the organisation's service address"
+                    aria-label="Organisation Service Address"
                   />
                   <Button
                     size="sm"
                     disabled={updateOrganization.isPending || serviceAddress.trim() === (org.address ?? "")}
                     onClick={() => updateOrganization.mutate({ id: orgId, data: { address: serviceAddress.trim() || null } })}
                   >
-                    {updateOrganization.isPending ? "Saving..." : "Save address"}
+                    {updateOrganization.isPending ? "Saving..." : "Save Address"}
                   </Button>
                 </div>
                 <div className="space-y-1">
@@ -181,7 +181,7 @@ export default function OrganizationDetail() {
                 <Card>
                   <CardHeader>
                     <CardTitle>Recent Tickets</CardTitle>
-                    <CardDescription>Tickets created by contacts at this organization.</CardDescription>
+                    <CardDescription>Tickets created by contacts at this organisation.</CardDescription>
                   </CardHeader>
                   <CardContent>
                     <div className="rounded-md border">
@@ -240,7 +240,7 @@ export default function OrganizationDetail() {
                 <Card>
                   <CardHeader>
                     <CardTitle>Contacts</CardTitle>
-                    <CardDescription>People associated with this organization.</CardDescription>
+                    <CardDescription>People associated with this organisation.</CardDescription>
                   </CardHeader>
                   <CardContent>
                     <div className="rounded-md border">

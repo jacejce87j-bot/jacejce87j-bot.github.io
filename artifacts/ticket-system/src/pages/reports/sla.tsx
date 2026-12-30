@@ -90,7 +90,7 @@ export default function SlaReports() {
   function exportCsv() {
     const rows = [
       ["Group", "Name", "Tickets", "Solved", "Resolution compliance", "First response compliance", "Breaches", "Breach reasons", "Assignment intervals", "Avg assignment", "Assigned-to-solved", "Avg resolution"],
-      ...organizations.map((row) => ["Organization", row.name, row.tickets, row.solved, formatPercent(row.resolutionCompliance), formatPercent(row.firstResponseCompliance), row.resolutionBreaches, formatReasons(row), row.assignmentIntervals, formatMinutes(row.averageAssignmentMinutes), formatMinutes(row.averageAssignedToSolvedMinutes), formatMinutes(row.averageResolutionMinutes)]),
+      ...organizations.map((row) => ["Organisation", row.name, row.tickets, row.solved, formatPercent(row.resolutionCompliance), formatPercent(row.firstResponseCompliance), row.resolutionBreaches, formatReasons(row), row.assignmentIntervals, formatMinutes(row.averageAssignmentMinutes), formatMinutes(row.averageAssignedToSolvedMinutes), formatMinutes(row.averageResolutionMinutes)]),
       ...agents.map((row) => ["Agent", row.name, row.tickets, row.solved, formatPercent(row.resolutionCompliance), formatPercent(row.firstResponseCompliance), row.resolutionBreaches, formatReasons(row), row.assignmentIntervals, formatMinutes(row.averageAssignmentMinutes), formatMinutes(row.averageAssignedToSolvedMinutes), formatMinutes(row.averageResolutionMinutes)]),
     ];
     const csv = rows.map((row) => row.map((value) => `"${String(value).replace(/"/g, "\"\"")}"`).join(",")).join("\n");
@@ -122,7 +122,7 @@ export default function SlaReports() {
     doc.setFont("helvetica", "bold");
     doc.setFontSize(10);
     doc.setTextColor(20, 37, 63);
-    doc.text("Organizations", 32, 102);
+    doc.text("Organisations", 32, 102);
     drawBrandedTable(doc, headers, toRows(organizations), widths, 112);
     if (agents.length) {
       doc.addPage();
@@ -161,7 +161,7 @@ export default function SlaReports() {
   return <AppLayout><main className="flex-1 space-y-6 overflow-auto p-6">
     <div className="flex flex-wrap items-center justify-between gap-4">
       <div className="flex items-center gap-3"><Link href="/reports"><Button variant="ghost" size="icon"><ArrowLeft className="h-4 w-4" /></Button></Link>
-        <div><h1 className="text-2xl font-bold">SLA Compliance</h1><p className="text-sm text-muted-foreground">Compliance by organization and individual agent assignment intervals.</p></div>
+        <div><h1 className="text-2xl font-bold">SLA Compliance</h1><p className="text-sm text-muted-foreground">Compliance by organisation and individual agent assignment intervals.</p></div>
       </div>
       <div className="flex gap-2">
         <Button variant="outline" onClick={exportCsv} disabled={loading}><Download className="mr-2 h-4 w-4" />Export CSV</Button>
@@ -174,7 +174,7 @@ export default function SlaReports() {
       <Button onClick={() => void loadReport()} disabled={loading}>{loading ? "Loading..." : "Run report"}</Button>
       {error && <p className="text-sm text-destructive">{error}</p>}
     </CardContent></Card>
-    {table("Organization compliance", organizations, "Tickets")}
+    {table("Organisation Compliance", organizations, "Tickets")}
     {table("Agent compliance", agents, "Assignment intervals")}
   </main></AppLayout>;
 }

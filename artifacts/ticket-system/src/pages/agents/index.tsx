@@ -239,7 +239,7 @@ export default function AgentList() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Add agent</DialogTitle>
+            <DialogTitle>Add Agent</DialogTitle>
             <DialogDescription>Invite a support team member by adding their name, email, and role.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-2">

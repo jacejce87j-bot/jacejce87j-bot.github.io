@@ -47,8 +47,8 @@ export default function OrganizationReports() {
   }, [trimmedSearch, orgs, matchingOrgIds]);
 
   async function exportPdf() {
-    const doc = await createBrandedPdf("Organization Report", "portrait");
-    drawBrandedTable(doc, ["Organization", "Contacts", "Tickets"], filteredOrgs.map((org) => [org.name, String(org.contactCount ?? 0), String(org.ticketCount ?? 0)]), [330, 90, 90]);
+    const doc = await createBrandedPdf("Organisation Report", "portrait");
+    drawBrandedTable(doc, ["Organisation", "Contacts", "Tickets"], filteredOrgs.map((org) => [org.name, String(org.contactCount ?? 0), String(org.ticketCount ?? 0)]), [330, 90, 90]);
     saveBrandedPdf(doc, "organization-report.pdf");
   }
 
@@ -62,15 +62,15 @@ export default function OrganizationReports() {
             </Button>
           </Link>
           <div>
-            <h2 className="text-3xl font-bold tracking-tight">Organization Reports</h2>
-            <p className="text-muted-foreground">Select an organization to view its tickets.</p>
+            <h2 className="text-3xl font-bold tracking-tight">Organisation Reports</h2>
+            <p className="text-muted-foreground">Select an organisation to view its tickets.</p>
           </div>
         </div>
 
         <Card>
           <CardHeader>
-            <CardTitle>Organizations</CardTitle>
-            <CardDescription>Search by organization name or REG.</CardDescription>
+            <CardTitle>Organisations</CardTitle>
+            <CardDescription>Search by organisation name or REG.</CardDescription>
             <Button variant="outline" onClick={() => void exportPdf()} disabled={isOrganizationsLoading || !filteredOrgs.length}>Export PDF</Button>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -79,7 +79,7 @@ export default function OrganizationReports() {
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search organizations or REG"
+                placeholder="Search organisations or REG"
                 className="pl-9"
               />
             </div>
@@ -88,7 +88,7 @@ export default function OrganizationReports() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Organization</TableHead>
+                    <TableHead>Organisation</TableHead>
                     <TableHead className="text-right">Contacts</TableHead>
                     <TableHead className="text-right">Tickets</TableHead>
                     <TableHead className="text-right">Action</TableHead>
@@ -97,11 +97,11 @@ export default function OrganizationReports() {
                 <TableBody>
                   {isOrganizationsLoading || (trimmedSearch && isTicketsLoading) ? (
                     <TableRow>
-                      <TableCell colSpan={4} className="h-24 text-center">Loading organizations...</TableCell>
+                      <TableCell colSpan={4} className="h-24 text-center">Loading organisations...</TableCell>
                     </TableRow>
                   ) : filteredOrgs.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={4} className="h-24 text-center">No organizations found.</TableCell>
+                      <TableCell colSpan={4} className="h-24 text-center">No organisations found.</TableCell>
                     </TableRow>
                   ) : (
                     filteredOrgs.map((org: any) => (

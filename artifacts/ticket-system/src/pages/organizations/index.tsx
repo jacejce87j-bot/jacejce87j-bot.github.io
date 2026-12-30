@@ -58,7 +58,7 @@ async function requestOrganizationSites(path: string, method = "GET", data?: Org
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
-    throw new Error(payload?.error || `Could not save organization sites (HTTP ${response.status}).`);
+    throw new Error(payload?.error || `Could not save organisation sites (HTTP ${response.status}).`);
   }
   return response.status === 204 ? null : response.json();
 }
@@ -113,14 +113,14 @@ export default function OrganizationList() {
     setSitesError("");
     try {
       const sites = (await requestOrganizationSites(`/api/organizations/${organizationId}/sites`) as OrganizationSiteResponse[]).map(toSiteForm);
-      if (!Array.isArray(sites)) throw new Error("Organization sites returned an invalid response.");
+      if (!Array.isArray(sites)) throw new Error("Organisation sites returned an invalid response.");
       if (requestId === siteLoadSequence.current) {
         setSiteRows(sites);
         setOriginalSiteRows(sites);
       }
     } catch (error) {
       if (requestId === siteLoadSequence.current) {
-        setSitesError(error instanceof Error ? error.message : "Could not load organization sites.");
+        setSitesError(error instanceof Error ? error.message : "Could not load organisation sites.");
       }
     } finally {
       if (requestId === siteLoadSequence.current) setSitesLoading(false);
@@ -232,10 +232,10 @@ export default function OrganizationList() {
       queryClient.invalidateQueries({ queryKey: ["organization-sites", orgId] });
       setOpen(false);
       setEditingOrganization(null);
-      toast({ title: editingOrganization ? "Organization updated" : "Organization added" });
+      toast({ title: editingOrganization ? "Organisation Updated" : "Organisation Added" });
     } catch (error) {
       toast({
-        title: editingOrganization ? "Could not save organization" : "Could not add organization",
+        title: editingOrganization ? "Could Not Save Organisation" : "Could Not Add Organisation",
         description: error instanceof Error ? error.message : "Check the fields and try again.",
         variant: "destructive",
       });
@@ -253,7 +253,7 @@ export default function OrganizationList() {
       const response = await fetch(getApiUrl(`/api/organizations?${params.toString()}`), { headers: getAuthHeaders() });
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
-        throw new Error(body?.error || "Could not load organizations.");
+        throw new Error(body?.error || "Could not load organisations.");
       }
       return response.json();
     },
@@ -268,13 +268,13 @@ export default function OrganizationList() {
       });
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
-        throw new Error(body?.error || "Could not update organization.");
+        throw new Error(body?.error || "Could not update organisation.");
       }
       await queryClient.invalidateQueries({ queryKey: getListOrganizationsQueryKey() });
       await queryClient.invalidateQueries({ queryKey: ["/api/organizations"] });
-      toast({ title: archived ? "Organization restored" : "Organization archived" });
+      toast({ title: archived ? "Organisation Restored" : "Organisation Archived" });
     } catch (error) {
-      toast({ title: "Organization update failed", description: error instanceof Error ? error.message : "Try again.", variant: "destructive" });
+      toast({ title: "Organisation Update Failed", description: error instanceof Error ? error.message : "Try again.", variant: "destructive" });
     }
   };
 
@@ -283,30 +283,30 @@ export default function OrganizationList() {
       <div className="flex-1 space-y-4 p-8 pt-6">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-3xl font-bold tracking-tight">Organizations</h2>
+            <h2 className="text-3xl font-bold tracking-tight">Organisations</h2>
             <p className="text-muted-foreground">Manage companies and business accounts.</p>
           </div>
           <div className="flex gap-2">
             {user?.role === "admin" && <Button variant="outline" onClick={() => setIncludeArchived((current) => !current)}>{includeArchived ? "Hide archived" : "Show archived"}</Button>}
-            <Button onClick={openCreateDialog}><Plus className="mr-2 h-4 w-4" /> Add Organization</Button>
+            <Button onClick={openCreateDialog}><Plus className="mr-2 h-4 w-4" /> Add Organisation</Button>
           </div>
         </div>
 
-        {error && <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">{error instanceof Error ? error.message : "Could not load organizations."}</p>}
+        {error && <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">{error instanceof Error ? error.message : "Could not load organisations."}</p>}
 
         <Card className="p-4">
           <div className="flex items-center justify-between gap-4 mb-6">
             <div className="relative w-72">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Search organizations..."
+                placeholder="Search organisations..."
                 className="pl-8"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
             <div className="text-sm text-muted-foreground">
-              {data?.total || 0} organizations
+              {data?.total || 0} organisations
             </div>
           </div>
 
@@ -329,7 +329,7 @@ export default function OrganizationList() {
                   </TableRow>
                 ) : data?.data.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} className="h-24 text-center">No organizations found.</TableCell>
+                    <TableCell colSpan={6} className="h-24 text-center">No organisations found.</TableCell>
                   </TableRow>
                 ) : (
                   data?.data.map((org) => (
@@ -424,9 +424,9 @@ export default function OrganizationList() {
       }}>
         <DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{editingOrganization ? "Edit organization" : "Add organization"}</DialogTitle>
+            <DialogTitle>{editingOrganization ? "Edit Organisation" : "Add Organisation"}</DialogTitle>
             <DialogDescription>
-              {editingOrganization ? "Update organization details and the service address shown on job cards." : "Create a company or business account."}
+              {editingOrganization ? "Update organisation details and the service address shown on job cards." : "Create a company or business account."}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-2">
@@ -439,7 +439,7 @@ export default function OrganizationList() {
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <Label>Sites / locations</Label>
-                  <p className="text-xs text-muted-foreground">Add the job locations available when creating tickets for this organization.</p>
+                  <p className="text-xs text-muted-foreground">Add the job locations available when creating tickets for this organisation.</p>
                 </div>
                 <Button
                   type="button"
@@ -537,7 +537,7 @@ export default function OrganizationList() {
             >
               {createOrganization.isPending || updateOrganization.isPending || savingSites
                 ? "Saving..."
-                : editingOrganization ? "Save changes" : "Add organization"}
+                : editingOrganization ? "Save Changes" : "Add Organisation"}
             </Button>
           </DialogFooter>
         </DialogContent>

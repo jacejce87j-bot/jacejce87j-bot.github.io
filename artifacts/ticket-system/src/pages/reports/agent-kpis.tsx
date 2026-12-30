@@ -159,7 +159,7 @@ export default function AgentKpisReport() {
           </section>
 
           <Card>
-            <CardHeader><CardTitle>Agent breakdown</CardTitle></CardHeader>
+            <CardHeader><CardTitle>Agent Breakdown</CardTitle></CardHeader>
             <CardContent className="overflow-x-auto">
               <table className="w-full min-w-[950px] text-sm">
                 <thead><tr className="border-b text-left">
@@ -183,7 +183,7 @@ export default function AgentKpisReport() {
           </Card>
 
           <Card>
-            <CardHeader><CardTitle>Metric definitions and data coverage</CardTitle></CardHeader>
+            <CardHeader><CardTitle>Metric Definitions and Data Coverage</CardTitle></CardHeader>
             <CardContent className="space-y-2 text-sm text-muted-foreground">
               <p>{notes?.firstContactResolution}</p>
               <p>{notes?.requestWaitTime}</p>

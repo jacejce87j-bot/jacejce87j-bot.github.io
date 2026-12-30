@@ -235,5 +235,5 @@ export async function exportTicketDetailsPhotoPdf(rows: TicketDetailPhotoRow[]) 
   const doc = await createBrandedPdf(reportTitle, "portrait");
   drawTicketTable(doc, rows);
   await drawPhotos(doc, rows);
-  saveBrandedPdf(doc, "ticket-details-with-photos.pdf");
+  await saveBrandedPdf(doc, "ticket-details-with-photos.pdf");
 }

@@ -29,11 +29,11 @@ export async function createBrandedPdf(title: string, orientation: "portrait" | 
   return doc;
 }
 
-export function saveBrandedPdf(doc: jsPDF, filename: string) {
+export async function saveBrandedPdf(doc: jsPDF, filename: string) {
   doc.setFontSize(8);
   doc.setTextColor(100, 100, 100);
   doc.text("Orion SupportDesk", 32, doc.internal.pageSize.getHeight() - 20);
-  doc.save(filename);
+  await doc.save(filename);
 }
 
 export function drawBrandedTable(

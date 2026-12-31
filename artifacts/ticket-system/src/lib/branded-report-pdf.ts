@@ -33,7 +33,10 @@ export async function saveBrandedPdf(doc: jsPDF, filename: string) {
   doc.setFontSize(8);
   doc.setTextColor(100, 100, 100);
   doc.text("Orion SupportDesk", 32, doc.internal.pageSize.getHeight() - 20);
-  await doc.save(filename, { returnPromise: true });
+  // Do not use returnPromise here: jsPDF 4.2.1's save promise did not settle in the tested browser,
+  // leaving the export button stuck on Creating PDF and producing no file. Synchronous save triggers
+  // the download; completion is not observable through the promise.
+  doc.save(filename);
 }
 
 export function drawBrandedTable(
